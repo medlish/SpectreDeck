@@ -32,7 +32,7 @@ Have you tried one that isn't marked as tested? Tell us how play, cue, jog wheel
 
 ## Try it
 
-1. Start `SpectreDeck.exe` on both computers. Windows may warn that the publisher is unknown, because the program is not signed.
+1. Download the newest zip from [Releases](https://github.com/medlish/SpectreDeck/releases), unpack it and start `SpectreDeck.exe` on both computers. Windows may warn that the publisher is unknown, because the program is not signed.
 2. One DJ clicks **Start a session** and sends the invite code to the other, who clicks **Join a session**.
 3. Load tracks from your rekordbox library, or drop music files onto a deck. The other DJ receives each track automatically, or uses their own copy if they have the same one.
 
