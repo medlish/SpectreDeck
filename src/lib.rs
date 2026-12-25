@@ -1,0 +1,30 @@
+//! SpectreDeck: back-to-back DJing over the internet.
+//!
+//! The idea: no audio is streamed. Both computers hold the same track files and
+//! play them locally. What travels is the *state* of each deck, written as a
+//! line on a shared clock (see `model::DeckState`), so both sides compute the
+//! same playhead and a late or repeated message can never cause drift.
+pub mod anlz;
+pub mod app;
+#[cfg(windows)]
+pub mod asio;
+pub mod audio;
+pub mod control;
+pub mod decode;
+pub mod engine;
+pub mod eggs;
+pub mod files;
+pub mod fx;
+pub mod keys;
+pub mod library;
+pub mod midi;
+pub mod model;
+pub mod net;
+pub mod node;
+pub mod partner;
+pub mod preview;
+pub mod rbmidi;
+pub mod record;
+pub mod screens;
+pub mod stretch;
+pub mod thumbs;

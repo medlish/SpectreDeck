@@ -1,0 +1,56 @@
+[package]
+name = "spectredeck"
+version = "0.11.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Back-to-back DJing over the internet, with rekordbox libraries and DDJ controllers"
+
+[lib]
+name = "spectredeck"
+path = "src/lib.rs"
+
+[[bin]]
+name = "spectredeck"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+blake3 = "1"
+bytes = "1"
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+crossbeam-channel = "0.5"
+eframe = { version = "0.33", default-features = false, features = ["glow", "x11", "default_fonts"] }
+flacenc = { version = "0.5.1", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+iroh = { version = "1.7", default-features = false, features = ["tls-ring", "portmapper"] }
+iroh-tickets = "1.0"
+midir = "0.10"
+parking_lot = "0.12"
+postcard = { version = "1", features = ["use-std"] }
+rtrb = "0.3"
+rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "alac", "flac", "isomp4", "wav", "aiff", "pcm", "adpcm", "ogg", "vorbis"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util"] }
+
+[target.'cfg(windows)'.dependencies]
+hidapi = "2.6"
+wasapi = "0.28"
+windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_Foundation", "Win32_Media", "Win32_System_Com", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging", "Win32_Security"] }
+
+[build-dependencies]
+cc = "1"
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

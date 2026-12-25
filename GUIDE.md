@@ -1,0 +1,121 @@
+# SpectreDeck guide
+
+SpectreDeck lets two DJs play back to back over the internet, each on their own controller, with shared decks and a shared mixer. You each hear the full mix at home.
+
+## What you need
+
+- Two Windows PCs, each with a DJ controller. The DDJ-FLX10 is tested best. The README lists all supported models and how far each has been tried.
+- The controller's driver from Pioneer DJ or AlphaTheta, if it has one. The DDJ-FLX10 needs it.
+- The **same version of SpectreDeck on both PCs**.
+- An ordinary internet connection. A network cable is better than Wi-Fi.
+- For your playlists: rekordbox 6 or 7 on the same PC. Without it you can still drop music files onto a deck.
+
+## Set up once
+
+Do this a day before you play, not five minutes before.
+
+1. Unpack the whole zip into a folder of your own and start `SpectreDeck.exe`. There is nothing to install.
+2. Windows may say that it protected your PC, because the program is not signed. If you got the file from someone you trust, click **More info**, then **Run anyway**. To avoid the message, right-click the zip **before** unpacking it, choose **Properties**, tick **Unblock** and click OK.
+3. **Close rekordbox.** It blocks the controller and the sound device.
+4. Open **Preferences, Audio** and choose your sound device. Take the entry marked "ASIO driver" if your controller has one. Below it, "Headphone output found" should appear.
+5. Keep the buffer at 3 ms. If you hear crackling, go to 5 or 10 ms.
+6. Load a track and press Play. Check the master, then the headphones with a channel's CUE button.
+7. Enter your DJ name under **Preferences, General**.
+
+Your rekordbox library is only read, never changed. Hot cues and memory cues you set in SpectreDeck are not saved to rekordbox.
+
+## Play together
+
+**One of you opens the session**
+
+1. Click **Start a session**. After a few seconds an invite code appears.
+2. Click **Copy code** and send it to the other DJ, for example by chat.
+3. Leave SpectreDeck open and wait.
+
+**The other one joins**
+
+1. Click **Join a session**.
+2. Paste the whole code and click **Join session**.
+
+Both names then appear at the top, with the distance in milliseconds and "direct" or "through a relay".
+
+Good to know:
+
+- The code is for one session and one guest. After you leave or lose the connection, start a new session and send the new code.
+- The code contains your internet address. Send it only to the DJ you play with, and don't post it in public.
+- The guest takes over the host's booth. Whatever the guest had loaded before is replaced, so join first and load afterwards.
+- It does not matter much who opens the session. If one of you ends up on a relay, try it the other way round.
+- There is no voice chat in SpectreDeck. Use a call on your phone or another app.
+
+## Port forwarding and firewall
+
+**You don't need to forward a port.** SpectreDeck connects through a relay first and then looks for a direct path between the two of you. This works on most home connections. To help with that, it asks your router to open a port for the time of the session (UPnP, NAT-PMP or PCP). If you don't want that, switch it off under **Preferences, General**. Forwarding a port by hand would not help, because SpectreDeck uses a different port each time.
+
+- If Windows asks whether SpectreDeck may use the network, allow it for private **and** public networks.
+- If you clicked it away: Windows Security, Firewall & network protection, **Allow an app through firewall**, then add `SpectreDeck.exe`.
+
+**"Direct" or "through a relay"?** Direct is what you want. It is normal to see "through a relay" for the first few seconds. If it stays that way, everything still works, but your moves reach the other DJ later and tracks take longer to arrive. The relays are public servers of the iroh project. They pass on encrypted data and cannot read it.
+
+If it stays on the relay, try these in order:
+
+1. Switch off any VPN on both PCs.
+1. Allow UPnP in your router's settings, if it is switched off there. On a FRITZ!Box this is a setting for each device: allow this PC to open ports by itself.
+2. Check the Windows firewall as above, and any other security program.
+3. Use a home network instead of an office, hotel or university network. Those often block direct connections, and so do some mobile networks.
+4. For the network admin: SpectreDeck needs outgoing UDP to any port, and HTTPS (port 443) to `*.iroh.link` for the relay.
+
+## What to expect
+
+**Your own decks react at once.** Nothing you do waits for the internet. The other DJ sees and hears your move a moment later: that is the number of milliseconds at the top.
+
+**The beats stay together.** SpectreDeck does not stream sound. Both PCs play the same file themselves and only exchange what you do. When your partner starts a track, you hear it come in a few hundredths of a second into the music, already on the beat.
+
+**Tracks are sent automatically, in both directions.** Load a track and your partner receives it. If your partner has the same track in their rekordbox library, SpectreDeck recognises it by its sound and uses their copy, so nothing needs to be sent. Different tags don't matter, but it must be the same file format and quality. A large WAV or a slow upload can take a while, and the deck shows the progress. Load the next track early. A received track is kept in memory only and is gone when SpectreDeck closes. Files up to 500 MB work, but tracks from streaming services do not.
+
+**Instant doubles.** Press LOAD (or the selector that loads) twice in a row: the deck gets the other side's track at the same place and plays along. The deck has to be stopped.
+
+**Loops.** After **IN**, the loop grows in the waveform until you press **OUT**. **EXIT** calls it off.
+
+**Recording.** Press **REC** at the top. The recording begins once a track has played for 10 seconds, and it includes those seconds, so a quick sound check won't start it. Click again to stop, or let it stop by itself after 30 seconds of silence; the silence at the end is cut off. You'll find the FLAC file in the folder **SpectreDeck** in your **Music** folder; **Preferences, Recording** has the settings.
+
+**Mouse and keyboard.** Drag a track from the list onto a waveform or a deck to load it there. SHIFT with the left or right arrow key loads the selected track on the left or right deck. Hold the large waveform and drag it to move the track, like a platter.
+
+**Preview.** Click into a track's small waveform in the browser to listen from that point. It plays only in your own headphones; your partner and the master hear nothing. The button at its left plays from the start or stops. You can also put it on your controller: **Preferences, Controller, Assign a control**.
+
+**Your MIDI changes from rekordbox.** If you assigned buttons differently in rekordbox, SpectreDeck uses the same assignments for that controller. It only reads them. You can switch this off under **Preferences, Controller**.
+
+**One mixer, two sets of knobs.** When your partner moves a knob or fader, yours no longer matches it, because it cannot move by itself. When you move it, a sign in the middle of the screen shows which way to go. Turn it through the current value and it takes hold again. The sound never jumps.
+
+**Colours.** Blue is you and lilac is your partner. You can each choose your own colour under **Preferences, General**, and the other one sees it too. Whatever your partner does pops up in large letters on that deck's waveform and lights up on the control itself. A nudge shows as arrows running along the platter. The browser shows which track they have selected. A bar in their colour beside a channel's CUE button means they have it in their headphones. You can switch off what you share about browsing and headphones under **Preferences, General**. The button there shows an example without a session.
+
+**These are yours alone:** headphone CUE, MASTER CUE, headphone mix and level, and the master level.
+
+**If the connection drops,** your decks keep playing on your side. Start a new session. The guest then gets the host's decks as they are at that moment.
+
+**It remembers your setup.** Tempo range, pad pages, effects, levels and the open playlist come back next time. Hot cues and memory cues you set in SpectreDeck are forgotten when you close it.
+
+## Good habits
+
+- Agree on who does what: for example one brings in, the other one takes out.
+- Keep Sync on for both decks. Beatmatching by ear works, but your partner hears your corrections slightly later.
+- Only one of you should broadcast or record.
+
+## If something is wrong
+
+| What you see or hear | What to do |
+| --- | --- |
+| "No controller" at the top | Close rekordbox and other DJ software, then plug the controller in again |
+| No sound, or the sound device does not open | Close rekordbox, choose the ASIO entry under Preferences, Audio |
+| CUE lights up but the headphones stay silent | With ASIO, choose the headphone output under Preferences, Audio. Turn the headphone mix towards CUE. If it stays silent, press "Copy sound report" there and send us the text |
+| Crackling, dull or broken sound | Look at "Interruptions" under Preferences, Audio. If the number grows, raise the buffer to 5 or 10 ms. Plug the controller straight into the PC, not into a hub, and use the laptop's charger |
+| Sound but no CUE with an ASIO driver | Choose the Headphones output under Preferences, Audio. The DDJ-FLX6 and FLX4 work best without ASIO: take the normal entry with their name and Exclusive mode |
+| Nothing in the headphones | Under Preferences, Audio choose the controller itself as sound device (the DDJ-FLX6 and FLX4 have no ASIO entry: take the normal one with their name) and switch on **Exclusive mode**. "Headphone output found" must appear below. Then press CUE on a channel, turn HEADPHONES MIX to CUE and raise HEADPHONES LEVEL |
+| "No rekordbox library" | Start rekordbox once on this PC, or point SpectreDeck to your `master.db` |
+| A track has an orange "!" | Its file is missing. Connect the USB stick or drive it is on. If you moved the file, relocate it in rekordbox and open the playlist again |
+| "That invite code is not complete" | Copy the code again with the button and paste all of it |
+| "The other DJ could not be reached" | Is their session still open? Is it the newest code? Do you both have the same version? |
+| "The connection is too unstable" | Use a cable instead of Wi-Fi, and stop downloads and uploads |
+| It stays on "through a relay" | See "Port forwarding and firewall" |
+| A knob does nothing | Turn it through the value on screen (orange mark) |
+| The jog displays of the DDJ-FLX10 don't show the tempo range or loop length | Switch on **Like in rekordbox** under Preferences, Controller |
+| The jog displays of the DDJ-FLX10 look wrong | Load the track again, or switch the displays off and on under Preferences, Controller |
