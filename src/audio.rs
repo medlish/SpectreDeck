@@ -145,10 +145,11 @@ pub fn start(cfg: AudioCfg, rx: Consumer<EngineMsg>, trash: Producer<TrackRef>, 
             trash.second = Some(p);
             let (id, m, s) = (cfg.second.clone(), meters.clone(), stop.clone());
             second = std::thread::Builder::new().name("second output".into()).spawn(move || {
-                let mut c = Some(c);
+                let (mut c, mut last) = (Some(c), String::new());
                 while let Err(e) = os::second(&id, &mut c, &m, &about, &s) {
-                    crate::log::note(format!("Second output: {e:#}"));
-                    *about.lock() = e.to_string();
+                    let e = e.to_string();
+                    if last != e { crate::log::note(format!("Second output: {e}")); last = e.clone(); }
+                    *about.lock() = e;
                     let mut w = Waiting::new(os::seen(&id), true);
                     let t0 = Instant::now();
                     while !w.due(t0.elapsed().as_secs_f64(), || os::seen(&id)) { if s.load(Relaxed) { return; } std::thread::sleep(PAUSE); }
@@ -182,18 +183,19 @@ pub fn start(cfg: AudioCfg, rx: Consumer<EngineMsg>, trash: Producer<TrackRef>, 
 pub use os::devices;
 
 const PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
-/// When to look for a missing sound device again. Whenever something was plugged
-/// in or removed, several times, because drivers need a moment. Besides that, every
+/// When to look for a missing sound device again. At first, and whenever something
+/// was plugged in or removed, several times, because drivers need a moment. Besides that, every
 /// few seconds, unless trying may bring up a driver's own messages (ASIO).
 struct Waiting { seen: Vec<String>, look: f64, tries: Vec<f64>, steady: Option<f64> }
 impl Waiting {
     const EVERY: f64 = 3.0;
-    fn new(seen: Vec<String>, steady: bool) -> Self { Self { seen, look: 1.0, tries: vec![], steady: steady.then_some(Self::EVERY) } }
+    fn soon(t: f64) -> Vec<f64> { [15.0, 10.0, 6.0, 3.0, 1.0].iter().map(|s| t + s).collect() }
+    fn new(seen: Vec<String>, steady: bool) -> Self { Self { seen, look: 1.0, tries: Self::soon(0.0), steady: steady.then_some(Self::EVERY) } }
     fn due(&mut self, t: f64, seen: impl FnOnce() -> Vec<String>) -> bool {
         if t >= self.look {
             self.look = t + 1.0;
             let now = seen();
-            if now != self.seen { crate::log::note(format!("Devices changed: {now:?}")); self.seen = now; self.tries = [15.0, 10.0, 6.0, 3.0, 1.0].iter().map(|s| t + s).collect(); }
+            if now != self.seen { crate::log::note(format!("Devices changed: {now:?}")); self.seen = now; self.tries = Self::soon(t); }
         }
         if self.tries.last().map_or(false, |x| t >= *x) { self.tries.pop(); return true; }
         if self.steady.map_or(false, |x| t >= x) { self.steady = Some(t + Self::EVERY); return true; }
@@ -439,10 +441,10 @@ mod tests {
             let mut w = Waiting::new(vec!["PC".into()], steady);
             (0..1200).map(|i| i as f64 * 0.05).filter(|t| w.due(*t, || if *t < 20.0 { vec!["PC".into()] } else { vec!["PC".into(), "DDJ-FLX10".into()] })).collect()
         };
-        // ASIO: never by itself, but soon and several times after the change.
+        // ASIO: a few times at first, then only after the change.
         let t = run(false);
-        assert_eq!(t.len(), 5, "{t:?}");
-        assert!(t[0] > 20.9 && t[0] < 22.2 && t[4] < 36.5, "{t:?}");
+        assert_eq!(t.len(), 10, "{t:?}");
+        assert!(t[4] < 15.2 && t[5] > 20.9 && t[5] < 22.2 && t[9] < 36.5, "{t:?}");
         let t = run(true);
         assert!(t.iter().filter(|x| **x < 20.0).count() >= 5 && t.windows(2).all(|w| w[1] - w[0] <= 3.1), "{t:?}");
     }
