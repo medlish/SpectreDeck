@@ -20,6 +20,8 @@ pub enum Action {
     LoopInHalf(usize), LoopOutDouble(usize),
     /// Back into the loop left last.
     Reloop(usize),
+    /// One button for both: out of the loop, or back into it.
+    ReloopExit(usize),
     /// Memory cues: call the next (1) or previous (-1) one, save, delete.
     MemCall(usize, i8), MemSet(usize), MemDelete(usize),
     /// Units with one pair of buttons for both: loop length in a loop, memory cues otherwise.
@@ -50,6 +52,13 @@ pub enum Action {
     Tempo(usize), Mix(usize), CueMix, Phones, Master,
     /// Relative controls, value in ticks.
     JogScratch(usize), JogBend(usize), JogSearch(usize), Browse,
+    /// Players tell the wheel's speed instead of its steps (1 = a record at normal
+    /// speed): with a hand on the top, and of the outer ring.
+    TopSpeed(usize), RingSpeed(usize),
+    /// Runs through the track while held, backwards or forwards.
+    Search(usize, i8),
+    /// Needle search: a place in the track, 0..1. Only while the deck rests.
+    Needle(usize),
     /// Zooms the waveforms, value in steps.
     Zoom,
     /// Browser: press on the selector, back, and larger track list.
@@ -109,7 +118,7 @@ pub enum Out {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Jog { /** The wheel's own speed (1 = a record at 33 rpm) as of `ticked`. */ speed: f64, ticked: f64, /** Let go while spinning: it runs on until the wheel has slowed down. */ spin: bool, touched: bool, target: f64, bend: f64, dirty: bool, sent: f64 }
+struct Jog { /** The wheel's own speed (1 = a record at 33 rpm) as of `ticked`. */ speed: f64, ticked: f64, /** Let go while spinning: it runs on until the wheel has slowed down. */ spin: bool, touched: bool, target: f64, bend: f64, dirty: bool, sent: f64, /** Speeds told by a player, top and ring, and when each was last heard. */ told: [(f64, f64); 2], /** SEARCH is held: direction. */ search: i8 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind { Unknown, Button, Switch }
@@ -172,7 +181,7 @@ pub struct Core {
     mem: HashMap<u64, std::sync::Arc<Vec<Mem>>>,
     last_loop: [Option<(f64, f64)>; DECKS],
     /// For `hold_sync`: the offset to keep, and the states it was measured with.
-    lock: [Option<(f64, u64, u64)>; DECKS], held_at: f64,
+    lock: [Option<(f64, u64, u64)>; DECKS], held_at: f64, ticked: f64,
     /// The offset was made with the wheel since the deck was last put on the beat.
     by_hand: [bool; DECKS],
     cache: Vec<TrackRef>,
@@ -196,6 +205,8 @@ const SEC_PER_REV: f64 = 1.8;
 pub fn ticks(secs: f64) -> f64 { secs / SEC_PER_REV * TICKS_PER_REV } // 33⅓ rpm
 const SCRATCH_TAU: f64 = 0.010;
 const NET_MIN: f64 = 0.008;
+/// How many times faster than normal SEARCH runs.
+const SEARCH: f64 = 12.0;
 
 fn pick_key(a: Action) -> u32 {
     match a {
@@ -211,7 +222,7 @@ impl Core {
         for (i, m) in mix.iter_mut().enumerate() { m.v = mix_default(i); }
         Self {
             peer, connected: false, ring: 1.0, gate: true, mem_lock: true, auto_loop: 4.0, taps: [(-9.0, 0); DECKS], started: None, fx_state: -1.0, color_on: [f64::NEG_INFINITY; 6], color_kind: Kind::Unknown, lead: 0.003, decks: Default::default(), tracks: Default::default(), mix,
-            local: Local::default(), seen: Default::default(), front: [0, 1], miss: None, still: HashMap::new(), lock: [None; DECKS], held_at: f64::NEG_INFINITY, by_hand: [false; DECKS], hot: HashMap::new(), mem: HashMap::new(), last_loop: [None; DECKS], cache: vec![], lamport: 0, jog: Default::default(),
+            local: Local::default(), seen: Default::default(), front: [0, 1], miss: None, still: HashMap::new(), lock: [None; DECKS], held_at: f64::NEG_INFINITY, ticked: f64::NEG_INFINITY, by_hand: [false; DECKS], hot: HashMap::new(), mem: HashMap::new(), last_loop: [None; DECKS], cache: vec![], lamport: 0, jog: Default::default(),
             cue_held: [false; DECKS], hot_held: [None; DECKS], loop_in: [None; DECKS], begun: [false; DECKS], pick: HashMap::new(), out: vec![],
         }
     }
@@ -731,7 +742,7 @@ impl Core {
         let d = match a {
             Action::Play(d) | Action::Cue(d) | Action::HotCue(d, _) | Action::ClearHotCue(d, _) | Action::Sync(d) | Action::LoopIn(d) | Action::LoopOut(d)
             | Action::LoopExit(d) | Action::LoopToggle(d) | Action::LoopScale(d, _) | Action::BeatLoop(d, _) | Action::BeatJump(d, _) | Action::TempoReset(d) | Action::Leader(d) | Action::JogTouch(d) | Action::KeyShift(d, _) | Action::KeyStep(d, _) | Action::KeySync(d) | Action::LoopInHalf(d) | Action::LoopOutDouble(d) | Action::Reloop(d) | Action::MemCall(d, _) | Action::ToStart(d) | Action::MemSet(d) | Action::MemDelete(d) | Action::CallOrScale(d, _)
-            | Action::JogScratch(d) | Action::JogBend(d) | Action::JogSearch(d) => d,
+            | Action::JogScratch(d) | Action::JogBend(d) | Action::JogSearch(d) | Action::ReloopExit(d) | Action::TopSpeed(d) | Action::RingSpeed(d) | Action::Search(d, _) | Action::Needle(d) => d,
             _ => return,
         };
         if d >= DECKS || self.decks[d].track == 0 { return; }
@@ -741,6 +752,7 @@ impl Core {
         }
         let looping = self.decks[d].looping.is_some();
         match a {
+            Action::ReloopExit(_) => return self.act(if looping || self.begun[d] { Action::LoopExit(d) } else { Action::Reloop(d) }, v, now),
             Action::LoopInHalf(_) => return self.act(if looping { Action::LoopScale(d, 0.5) } else { Action::LoopIn(d) }, v, now),
             Action::LoopOutDouble(_) => return self.act(if looping { Action::LoopScale(d, 2.0) } else { Action::LoopOut(d) }, v, now),
             Action::CallOrScale(_, n) => return self.act(if looping { Action::LoopScale(d, if n < 0 { 0.5 } else { 2.0 }) } else { Action::MemCall(d, n) }, v, now),
@@ -988,6 +1000,13 @@ impl Core {
                 } else { self.bend(d, v, now); }
             }
             Action::JogBend(_) => self.bend(d, v, now),
+            Action::TopSpeed(_) => self.jog[d].told[0] = (v, now),
+            Action::RingSpeed(_) => self.jog[d].told[1] = (v, now),
+            Action::Search(_, n) => self.jog[d].search = if down { n } else { 0 },
+            Action::Needle(_) => if !s.playing && v > 0.0 {
+                let len = self.tracks[d].as_ref().map_or(0.0, |t| t.len_s());
+                self.input(Input::Seek(d, v.min(1.0) * len), now);
+            },
             Action::JogSearch(_) => {
                 s.pos = (s.pos + v * 0.05).max(-LEAD_IN);
                 self.commit(d, s, false, now);
@@ -1031,7 +1050,20 @@ impl Core {
     /// Call every few milliseconds: jog wheels settle and pending states go out.
     pub fn tick(&mut self, now: f64) {
         if (now - self.held_at).abs() > 0.1 { self.held_at = now; self.hold_sync(now); }
+        let dt = (now - self.ticked).clamp(0.0, 0.05);
+        self.ticked = now;
         for d in 0..DECKS {
+            // A player's wheel: turned on by its speed. It repeats itself while it
+            // moves, so an old number means that the last "stop" was lost.
+            let [top, ring] = self.jog[d].told.map(|(v, t)| if now - t < 0.3 { v } else { 0.0 });
+            if self.jog[d].touched || self.jog[d].spin { let v = if top != 0.0 { top } else if self.jog[d].spin { ring } else { 0.0 }; if v != 0.0 { self.act(Action::JogScratch(d), ticks(v * dt), now); } }
+            else if ring != 0.0 { self.act(Action::JogBend(d), ticks(ring * dt), now); }
+            if self.jog[d].search != 0 && self.decks[d].track != 0 {
+                let mut s = self.at(d, now);
+                s.pos = (s.pos + self.jog[d].search as f64 * dt * SEARCH).max(-LEAD_IN);
+                s.looping = None;
+                self.commit(d, s, false, now);
+            }
             if self.jog[d].spin && (-0.35..=1.3).contains(&self.jog[d].speed_at(now)) {
                 // Slow enough: the motor takes over again.
                 self.jog[d].spin = false;

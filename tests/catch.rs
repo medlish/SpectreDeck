@@ -550,3 +550,30 @@ fn instant_doubles_run_on_the_same_groove() {
     t.act(0, Action::Play(0), 1.0); t.act(0, Action::Play(1), 1.0);
     double(&mut t, 1, 0); assert!(!t.0[0].decks[1].playing && same(&t, 0));
 }
+
+#[test]
+fn a_players_wheel_speed_moves_the_record() {
+    let mut t = Two::new();
+    t.0[0].input(Input::Loaded(0, tr(5, 120.0)), t.1); t.settle();
+    let run = |t: &mut Two, secs: f64, say: Option<(Action, f64)>| { for i in 0..(secs / 0.002) as usize { t.1 += 0.002; if let (Some((a, v)), 0) = (say, i % 5) { t.0[0].input(Input::Act(a, v), t.1); } t.0[0].tick(t.1); t.0[0].drain(); } };
+    let pos = |t: &Two| t.0[0].decks[0].pos_at(t.1);
+    t.act(0, Action::Play(0), 1.0); run(&mut t, 5.0, None);
+    // Held: it stands. Turned at half speed for a second: half a second further.
+    t.act(0, Action::JogTouch(0), 1.0); run(&mut t, 0.5, Some((Action::TopSpeed(0), 0.0)));
+    let a = pos(&t); run(&mut t, 0.5, Some((Action::TopSpeed(0), 0.0))); assert!((pos(&t) - a).abs() < 0.001);
+    run(&mut t, 1.0, Some((Action::TopSpeed(0), 0.5))); run(&mut t, 0.2, Some((Action::TopSpeed(0), 0.0)));
+    assert!((pos(&t) - a - 0.5).abs() < 0.03, "{}", pos(&t) - a);
+    let a = pos(&t); run(&mut t, 0.6, Some((Action::TopSpeed(0), -1.0))); run(&mut t, 0.2, Some((Action::TopSpeed(0), 0.0)));
+    assert!((pos(&t) - a + 0.6).abs() < 0.03, "{}", pos(&t) - a);
+    // Let go: it plays on, at its tempo.
+    t.act(0, Action::JogTouch(0), 0.0); run(&mut t, 0.5, None); let a = pos(&t); run(&mut t, 1.0, None); assert!((pos(&t) - a - 1.0).abs() < 1e-6);
+    // The ring only pushes, and it ends by itself if the last message got lost.
+    let a = pos(&t); run(&mut t, 0.5, Some((Action::RingSpeed(0), 1.0))); run(&mut t, 1.5, None);
+    let push = pos(&t) - a - 2.0; assert!(push > 0.002 && push < 0.08, "{push}");
+    let a = pos(&t); run(&mut t, 1.0, None); assert!((pos(&t) - a - 1.0).abs() < 1e-6);
+    // SEARCH runs while held; the needle moves only a resting deck.
+    let a = pos(&t); t.act(0, Action::Search(0, 1), 1.0); run(&mut t, 1.0, None); t.act(0, Action::Search(0, 1), 0.0); assert!(pos(&t) - a > 10.0);
+    let a = (pos(&t), t.1); t.act(0, Action::Needle(0), 0.01); assert!((pos(&t) - a.0 - (t.1 - a.1)).abs() < 1e-6, "not while playing");
+    t.act(0, Action::Play(0), 1.0); t.act(0, Action::Needle(0), 0.5);
+    let len = t.0[0].tracks[0].as_ref().unwrap().len_s(); assert!((pos(&t) - len * 0.5).abs() < 0.6, "{} of {len}", pos(&t));
+}

@@ -22,11 +22,13 @@ New here? The [guide](GUIDE.md) covers setting up, opening and joining a session
 | DDJ-800, DDJ-400 | Built in, not yet tried on a real unit | Pioneer DJ's MIDI lists |
 | DDJ-FLX4 | Built in, not yet tried on a real unit | The Mixxx project |
 | XDJ-RX3, XDJ-XZ | Main controls only, not yet tried on a real unit | Pioneer DJ's MIDI lists |
+| XDJ-700 | New, not yet tried on a real unit. One deck without a mixer, see the [guide](GUIDE.md#using-an-xdj-700) | The message list in its manual |
+| XDJ-1000, CDJ models | Use the XDJ-700's codes, which is a guess for them | |
 | Other DDJ models, such as DDJ-1000 and DDJ-200 | Use the general DDJ layout. Some buttons may do nothing or something else | |
 | Other all-in-ones, such as OPUS-QUAD and OMNIS-DUO | Use the general XDJ layout, which is a guess for them | |
 | Any other MIDI controller | Assign the controls under Preferences, Controller, or take over your mapping from rekordbox there | |
 
-CDJs and separate DJM mixers are not supported. The two DJs can use different models.
+Separate DJM mixers are not supported. The two DJs can use different models.
 
 Have you tried one that isn't marked as tested, or do you want to help us add yours? Open an [issue](https://github.com/medlish/SpectreDeck/issues/new/choose) with the form "My controller". It takes about five minutes.
 

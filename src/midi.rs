@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Kind { Button, Knob, /** Two messages, `data` and `data + 32`. */ Fine, Wheel, /** Wheel that counts around 0 (1 = +1, 127 = -1). */ Encoder }
+pub enum Kind { Button, Knob, /** Two messages, `data` and `data + 32`. */ Fine, Wheel, /** Wheel that counts around 0 (1 = +1, 127 = -1). */ Encoder, /** Speed around 64, up to 4 times normal. */ Speed, /** The same, but from half the normal speed on. */ Ring, /** Position 1..127, 0 = let go. */ Strip }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Bind { pub status: u8, pub data: u8, pub kind: Kind, pub action: Action }
 
@@ -23,6 +23,8 @@ pub struct Profile { pub binds: Vec<Bind>, /** Wheel steps per turn of the jog w
 pub fn profile(port: &str) -> Profile {
     let n = port.to_uppercase();
     let has = |l: &[&str]| l.iter().any(|x| n.contains(x));
+    // Single players. The XDJ-700's manual lists its messages; the others are its relatives.
+    if has(&["XDJ-700", "XDJ-1000", "CDJ"]) { return Profile { binds: player(), steps: 720.0, xdj: true, colours: false, flx10: false, listed: has(&["XDJ-700"]) }; }
     if has(&["XDJ", "OPUS", "OMNIS", "CDJ"]) { return Profile { binds: xdj(), steps: 720.0, xdj: true, colours: has(&["XDJ-XZ"]), flx10: false, listed: has(&["XDJ-RX3", "XDJ-XZ"]) }; }
     let mut v = ddj();
     use Action::*;
@@ -137,6 +139,29 @@ fn ddj() -> Vec<Bind> {
     b(0x96, 0x41, Button, Enter);
     b(0x96, 0x65, Button, Back);
     b(0x96, 0x7A, Button, View);
+    v
+}
+
+/// A single player, from the message list in the XDJ-700's manual. Its MIDI channel
+/// says which deck it plays. It takes no lights, and its screen shows nothing of ours.
+fn player() -> Vec<Bind> {
+    use Action::*;
+    use Kind::*;
+    let mut v = vec![];
+    let mut b = |status, data, kind, action| v.push(Bind { status, data, kind, action });
+    for d in 0..DECKS {
+        let n = d as u8;
+        for (k, a) in [
+            (0x00, Play(d)), (0x01, Cue(d)), (0x02, Search(d, 1)), (0x03, Search(d, -1)), (0x05, ToStart(d)),
+            (0x06, LoopIn(d)), (0x07, LoopOut(d)), (0x08, ReloopExit(d)), (0x09, Quantize(d)), (0x0A, MemSet(d)), (0x0B, MemCall(d, 1)), (0x0C, MemCall(d, -1)), (0x0D, MemDelete(d)),
+            (0x10, TempoRange(d)), (0x11, KeyLock(d)), (0x18, HotCue(d, 0)), (0x19, HotCue(d, 1)), (0x1A, HotCue(d, 2)), (0x1E, Leader(d)), (0x1F, Sync(d)), (0x20, JogTouch(d)),
+            (0x27, BeatLoop(d, 0.5)), (0x28, BeatLoop(d, 1.0)), (0x29, BeatLoop(d, 2.0)), (0x2A, BeatLoop(d, 4.0)), (0x2B, BeatLoop(d, 8.0)), (0x2C, BeatLoop(d, 16.0)),
+            (0x32, Back), (0x33, LoadSelected(d)),
+        ] { b(0x90 + n, k, Button, a); }
+        // Next track, remaining time, jog mode, slip, reverse, tag track: nothing of ours to work on.
+        for k in [0x04, 0x0E, 0x12, 0x1C, 0x1D, 0x21, 0x22, 0x2D, 0x30] { b(0x90 + n, k, Button, Nothing); }
+        for (k, kind, a) in [(0x10, Speed, TopSpeed(d)), (0x30, Ring, RingSpeed(d)), (0x1D, Knob, Tempo(d)), (0x1C, Strip, Needle(d)), (0x4F, Encoder, Browse)] { b(0xB0 + n, k, kind, a); }
+    }
     v
 }
 
@@ -351,6 +376,9 @@ impl Parser {
             Kind::Button => Input::Act(b.action, (v > 0) as u8 as f64),
             Kind::Wheel => Input::Act(b.action, (v as f64 - 64.0) * self.wheel),
             Kind::Encoder => Input::Act(b.action, if v < 64 { v as f64 } else { v as f64 - 128.0 }),
+            Kind::Speed => Input::Act(b.action, (v as f64 - 64.0) * 4.0 / 63.0),
+            Kind::Ring => { let x = v as f64 - 64.0; Input::Act(b.action, if x == 0.0 { 0.0 } else { x.signum() * (0.5 + (x.abs() - 1.0) * 3.5 / 62.0) }) }
+            Kind::Strip => Input::Act(b.action, if v == 0 { 0.0 } else { (v as f64 - 1.0).max(0.5) / 126.0 }),
             Kind::Knob => Input::Hw(b.action, scale(b.action, v as f64 / 127.0)),
             Kind::Fine => {
                 if k == b.data { self.msb.insert((st, k), v); return None; }
@@ -697,8 +725,20 @@ mod tests {
         assert!(matches!(p.parse(&[0xB4, 0x07, 0x7F]), Some(Input::Hw(Action::Mix(i), _)) if i == mix_id(1, Param::High)));
     }
     #[test]
+    fn a_single_player_plays_the_deck_of_its_channel() {
+        let mut p = parser("XDJ-700", &[]);
+        assert!(matches!(p.parse(&[0x92, 0x00, 0x7F]), Some(Input::Act(Action::Play(2), v)) if v == 1.0));
+        assert!(matches!(p.parse(&[0x91, 0x33, 0x7F]), Some(Input::Act(Action::LoadSelected(1), _))));
+        assert!(matches!(p.parse(&[0xB3, 0x4F, 0x7E]), Some(Input::Act(Action::Browse, v)) if v == -2.0));
+        let mut wheel = |k, v| match p.parse(&[0xB0, k, v]) { Some(Input::Act(_, x)) => x, _ => panic!() };
+        // As in the manual: 0.06x to 4x on the top, 0.5x to 4x on the ring.
+        for (k, v, x) in [(0x10, 64, 0.0), (0x10, 65, 0.063), (0x10, 127, 4.0), (0x10, 63, -0.063), (0x30, 64, 0.0), (0x30, 65, 0.5), (0x30, 127, 4.0), (0x30, 63, -0.5)] { assert!((wheel(k, v) - x).abs() < 0.001, "{k:02X} {v}"); }
+        assert!(matches!(p.parse(&[0xB0, 0x1D, 0x00]), Some(Input::Hw(Action::Tempo(0), v)) if v == -1.0));
+        assert!(matches!(p.parse(&[0xB0, 0x1D, 0x7F]), Some(Input::Hw(Action::Tempo(0), v)) if v == 1.0));
+    }
+    #[test]
     fn no_code_is_used_twice() {
-        for name in ["DDJ-FLX10", "DDJ-FLX6-GT", "DDJ-FLX4", "DDJ-400", "DDJ-800", "DDJ-1000", "XDJ-RX3"] {
+        for name in ["DDJ-FLX10", "DDJ-FLX6-GT", "DDJ-FLX4", "DDJ-400", "DDJ-800", "DDJ-1000", "XDJ-RX3", "XDJ-700"] {
             let mut seen = std::collections::HashSet::new();
             for b in profile(name).binds {
                 assert!(seen.insert((b.status, b.data)), "{name}: {b:?} bound twice");
