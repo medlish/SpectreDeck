@@ -125,11 +125,13 @@ If it stays on the relay, try these in order:
 The XDJ-700 can play one deck. The mix still comes from another controller or from the mixer on the screen.
 
 1. Connect the player to the computer with the USB cable, and install Pioneer DJ's driver for it if Windows doesn't find it.
-2. Choose the deck: on the player, hold **MENU (UTILITY)** for a second, open **MIDI CHANNEL** and set it. Channel 1 is deck 1, channel 3 is deck 3. Take a deck that your other controller doesn't use.
-3. Touch **BROWSE (SEARCH)**, then **LINK**, and choose **CONTROL MODE**, then **USB MIDI**.
+2. On the player, touch **BROWSE (SEARCH)**, then **LINK**, and choose **CONTROL MODE**, then **USB MIDI**.
+3. The player's own screen then lets you choose which deck it controls. Pick a deck your other controller doesn't use. (If your firmware doesn't ask, set it under **MENU (UTILITY)** held for a second, **MIDI CHANNEL**: channel 1 is deck 1, channel 3 deck 3.)
 4. In SpectreDeck, keep your other controller as the sound device. For deck 3 or 4, switch on **4 decks**.
 
 Turn the selector to browse, press it to load. The player's screen shows nothing from SpectreDeck in this mode, and its buttons stay unlit, because it takes no messages from the computer. Its tempo slider only knows 128 steps, so use SYNC or the jog wheel for the last bit.
+
+The jog wheel feels coarser than on a DDJ, because in this mode the player only reports its speed in small steps. Pioneer's players have a finer "advanced HID" mode, but it is locked with a key that only licensed software has, and the data it sends for this model isn't publicly documented, so SpectreDeck can't use it. For beatmatching, SYNC or small nudges on the wheel work well.
 
 ## Reporting a problem
 
