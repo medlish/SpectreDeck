@@ -262,6 +262,7 @@ impl Brain {
     fn event(&mut self, e: net::Event) {
         match e {
             net::Event::Connected { host, offset } => {
+                crate::log::note(if host { "Session: connected as host" } else { "Session: connected" });
                 if !host { self.clock.set_offset(offset); self.target = Some(offset); } else { self.target = None; }
                 self.input(Input::Connected { host });
             }
@@ -272,6 +273,7 @@ impl Brain {
             net::Event::Msg(m) => self.input(Input::Remote(m)),
             net::Event::Track(t) => self.input(Input::Arrived(t)),
             net::Event::Disconnected(s) => {
+                crate::log::note(format!("Session ended: {s}"));
                 self.target = None;
                 self.input(Input::Disconnected);
                 if !s.is_empty() { let _ = self.ui.send(UiEvent::Notice(s)); }

@@ -145,28 +145,75 @@ pub fn start(cfg: AudioCfg, rx: Consumer<EngineMsg>, trash: Producer<TrackRef>, 
             trash.second = Some(p);
             let (id, m, s) = (cfg.second.clone(), meters.clone(), stop.clone());
             second = std::thread::Builder::new().name("second output".into()).spawn(move || {
-                if let Err(e) = os::second(&id, c, m, &about, &s) { *about.lock() = e.to_string(); }
+                let mut c = Some(c);
+                while let Err(e) = os::second(&id, &mut c, &m, &about, &s) {
+                    crate::log::note(format!("Second output: {e:#}"));
+                    *about.lock() = e.to_string();
+                    let mut w = Waiting::new(os::seen(&id), true);
+                    let t0 = Instant::now();
+                    while !w.due(t0.elapsed().as_secs_f64(), || os::seen(&id)) { if s.load(Relaxed) { return; } std::thread::sleep(PAUSE); }
+                }
             }).ok();
         }
     }
     *info.lock() = AudioInfo { text: "Starting sound…".into(), block_s: 0.005, ..Default::default() };
     let thread = std::thread::Builder::new().name("audio".into()).spawn(move || {
-        if let Err(e) = os::run(cfg, rx, trash, clock, meters, &info, &s) {
+        crate::log::note(format!("Opening sound: {cfg:?}"));
+        if let Err(e) = os::run(cfg.clone(), rx, trash, clock, meters, &info, &s) {
+            crate::log::note(format!("No sound: {e:#}. There are: {:?}", os::seen(&cfg.device)));
             let mut i = info.lock();
             i.text = "No sound".into();
             i.error = Some(e.to_string());
+            drop(i);
+            // The controller may be switched on later, or plugged in again.
+            let mut w = Waiting::new(os::seen(&cfg.device), !cfg.device.starts_with("asio:"));
+            let t0 = Instant::now();
+            loop {
+                while !w.due(t0.elapsed().as_secs_f64(), || os::seen(&cfg.device)) { if s.load(Relaxed) { return; } std::thread::sleep(PAUSE); }
+                match os::ready(&cfg) {
+                    Ok(()) => { crate::log::note("The sound device is there now"); info.lock().reopen = true; return; }
+                    Err(e) => if w.last_try() { crate::log::note(format!("Still no sound: {e:#}")); },
+                }
+            }
         }
     }).ok();
     Output { stop, thread, second }
 }
 pub use os::devices;
 
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+/// When to look for a missing sound device again. Whenever something was plugged
+/// in or removed, several times, because drivers need a moment. Besides that, every
+/// few seconds, unless trying may bring up a driver's own messages (ASIO).
+struct Waiting { seen: Vec<String>, look: f64, tries: Vec<f64>, steady: Option<f64> }
+impl Waiting {
+    const EVERY: f64 = 3.0;
+    fn new(seen: Vec<String>, steady: bool) -> Self { Self { seen, look: 1.0, tries: vec![], steady: steady.then_some(Self::EVERY) } }
+    fn due(&mut self, t: f64, seen: impl FnOnce() -> Vec<String>) -> bool {
+        if t >= self.look {
+            self.look = t + 1.0;
+            let now = seen();
+            if now != self.seen { crate::log::note(format!("Devices changed: {now:?}")); self.seen = now; self.tries = [15.0, 10.0, 6.0, 3.0, 1.0].iter().map(|s| t + s).collect(); }
+        }
+        if self.tries.last().map_or(false, |x| t >= *x) { self.tries.pop(); return true; }
+        if self.steady.map_or(false, |x| t >= x) { self.steady = Some(t + Self::EVERY); return true; }
+        false
+    }
+    /// The last attempt after a change: worth a line in the log.
+    fn last_try(&self) -> bool { self.tries.len() == 1 }
+}
+
 #[cfg(not(windows))]
 mod os {
     use super::*;
     pub fn devices() -> Vec<(String, String)> { vec![("null".into(), "Silent test output".into())] }
-    pub fn second(_: &str, _: Consumer<[f32; 2]>, _: Arc<Meters>, _: &Mutex<String>, _: &AtomicBool) -> anyhow::Result<()> { Ok(()) }
-    pub fn run(_: AudioCfg, rx: Consumer<EngineMsg>, trash: Ends, clock: Arc<Clock>, meters: Arc<Meters>, info: &Mutex<AudioInfo>, stop: &AtomicBool) -> anyhow::Result<()> {
+    pub fn second(_: &str, _: &mut Option<Consumer<[f32; 2]>>, _: &Arc<Meters>, _: &Mutex<String>, _: &AtomicBool) -> anyhow::Result<()> { Ok(()) }
+    /// For tests: a device named "file:…" is connected while that file exists.
+    fn there(device: &str) -> bool { device.strip_prefix("file:").map_or(true, |p| std::path::Path::new(p).exists()) }
+    pub fn seen(device: &str) -> Vec<String> { there(device).then(|| device.to_string()).into_iter().collect() }
+    pub fn ready(cfg: &AudioCfg) -> anyhow::Result<()> { if there(&cfg.device) { Ok(()) } else { Err(anyhow::anyhow!("This sound device is not connected")) } }
+    pub fn run(cfg: AudioCfg, rx: Consumer<EngineMsg>, trash: Ends, clock: Arc<Clock>, meters: Arc<Meters>, info: &Mutex<AudioInfo>, stop: &AtomicBool) -> anyhow::Result<()> {
+        ready(&cfg)?;
         const N: usize = 256;
         let mut rt = Rt::new(48000.0, rx, trash, clock, meters);
         *info.lock() = AudioInfo { text: "Silent test output".into(), error: None, block_s: N as f64 / 48000.0, latency_ms: 0.0, headphones: true, asio: false, reopen: false, ..Default::default() };
@@ -194,6 +241,20 @@ mod os {
         let mut v: Vec<_> = crate::asio::drivers().into_iter().map(|n| (format!("asio:{n}"), format!("{n} (ASIO driver)"))).collect();
         v.extend(wasapi_devices());
         v
+    }
+    /// Everything that comes and goes with a controller: sound devices and MIDI ports.
+    pub fn seen(_: &str) -> Vec<String> {
+        let mut v: Vec<String> = wasapi_devices().into_iter().map(|d| d.1).collect();
+        if let Ok(m) = midir::MidiInput::new("SpectreDeck look") { v.extend(m.ports().iter().filter_map(|p| m.port_name(p).ok()).map(|n| format!("MIDI {n}"))); }
+        v
+    }
+    /// Whether the device could be opened now.
+    pub fn ready(cfg: &AudioCfg) -> Result<()> {
+        if let Some(name) = cfg.device.strip_prefix("asio:") { return crate::asio::ready(name); }
+        let _ = initialize_mta();
+        let en = DeviceEnumerator::new()?;
+        let dev = if cfg.device.is_empty() { en.get_default_device(Direction::Render)? } else { en.get_device(&cfg.device)? };
+        open(&dev, cfg).map(|_| ())
     }
     fn wasapi_devices() -> Vec<(String, String)> {
         // Listing needs COM, so it gets its own short-lived thread.
@@ -263,7 +324,8 @@ mod os {
     }
 
     /// The second output always uses shared mode, so other programs keep their sound there.
-    pub fn second(id: &str, rx: Consumer<[f32; 2]>, meters: Arc<Meters>, about: &Mutex<String>, stop: &AtomicBool) -> Result<()> {
+    /// `slot` gets the connection back, so that it can go on when the device returns.
+    pub fn second(id: &str, slot: &mut Option<Consumer<[f32; 2]>>, meters: &Arc<Meters>, about: &Mutex<String>, stop: &AtomicBool) -> Result<()> {
         let _ = initialize_mta();
         let en = DeviceEnumerator::new()?;
         let dev = if id == "default" { en.get_default_device(Direction::Render) } else { en.get_device(id) }.map_err(|_| anyhow!("This device is not connected."))?;
@@ -276,20 +338,27 @@ mod os {
         let event = c.set_get_eventhandle()?;
         let render = c.get_audiorenderclient()?;
         let total = c.get_buffer_size()? as usize;
-        let mut out = Second::new(rx, meters, sr as f64);
+        let Some(mut rx) = slot.take() else { return Ok(()) };
+        while rx.pop().is_ok() {}
+        let mut out = Second::new(rx, meters.clone(), sr as f64);
         let (mut f, mut b) = (vec![0f32; total * ch], vec![0u8; total * ch * 4]);
-        c.start_stream()?;
-        *about.lock() = format!("Playing on {name}, about {:.0} ms after the main output", (Second::KEEP + 2.0 * total as f64 / sr as f64) * 1000.0);
-        while !stop.load(Relaxed) {
-            if event.wait_for_event(500).is_err() { continue; }
-            let n = c.get_available_space_in_frames().map_err(|_| anyhow!("{name} was disconnected."))? as usize;
-            if n == 0 { continue; }
-            out.fill(&mut f[..n * ch], ch);
-            for (o, x) in b.chunks_exact_mut(4).zip(&f[..n * ch]) { o.copy_from_slice(&x.clamp(-1.0, 1.0).to_le_bytes()); }
-            render.write_to_device(&b[..n * ch * 4], None).map_err(|_| anyhow!("{name} was disconnected."))?;
-        }
+        let mut play = || -> Result<()> {
+            c.start_stream()?;
+            *about.lock() = format!("Playing on {name}, about {:.0} ms after the main output", (Second::KEEP + 2.0 * total as f64 / sr as f64) * 1000.0);
+            while !stop.load(Relaxed) {
+                if event.wait_for_event(500).is_err() { c.get_available_space_in_frames().map_err(|_| anyhow!("{name} was disconnected."))?; continue; }
+                let n = c.get_available_space_in_frames().map_err(|_| anyhow!("{name} was disconnected."))? as usize;
+                if n == 0 { continue; }
+                out.fill(&mut f[..n * ch], ch);
+                for (o, x) in b.chunks_exact_mut(4).zip(&f[..n * ch]) { o.copy_from_slice(&x.clamp(-1.0, 1.0).to_le_bytes()); }
+                render.write_to_device(&b[..n * ch * 4], None).map_err(|_| anyhow!("{name} was disconnected."))?;
+            }
+            Ok(())
+        };
+        let r = play();
         let _ = c.stop_stream();
-        Ok(())
+        *slot = Some(out.rx);
+        r
     }
 
     pub fn run(cfg: AudioCfg, rx: Consumer<EngineMsg>, trash: Ends, clock: Arc<Clock>, meters: Arc<Meters>, info: &Mutex<AudioInfo>, stop: &AtomicBool) -> Result<()> {
@@ -351,6 +420,7 @@ mod os {
             if !told {
                 told = true;
                 let ms = total as f64 / sr * 1000.0 * if exclusive { 2.0 } else { 1.0 };
+                crate::log::note(format!("Sound runs: {name}, {sr} Hz, {ch} channels, {} bytes, block {n}, exclusive {exclusive}", bytes));
                 *info.lock() = AudioInfo { text: format!("{name}, {} mode", if exclusive { "exclusive" } else { "shared" }), error: None, block_s: n as f64 / sr, latency_ms: ms, headphones: ch >= 4, asio: false, reopen: false, ..Default::default() };
             }
         }
@@ -363,6 +433,19 @@ mod os {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn looks_again_when_something_is_plugged_in() {
+        let run = |steady: bool| -> Vec<f64> {
+            let mut w = Waiting::new(vec!["PC".into()], steady);
+            (0..1200).map(|i| i as f64 * 0.05).filter(|t| w.due(*t, || if *t < 20.0 { vec!["PC".into()] } else { vec!["PC".into(), "DDJ-FLX10".into()] })).collect()
+        };
+        // ASIO: never by itself, but soon and several times after the change.
+        let t = run(false);
+        assert_eq!(t.len(), 5, "{t:?}");
+        assert!(t[0] > 20.9 && t[0] < 22.2 && t[4] < 36.5, "{t:?}");
+        let t = run(true);
+        assert!(t.iter().filter(|x| **x < 20.0).count() >= 5 && t.windows(2).all(|w| w[1] - w[0] <= 3.1), "{t:?}");
+    }
     #[test]
     fn second_output_follows_another_clock() {
         // Main at 44.1 kHz in blocks of 64; second at 48 kHz in blocks of 480, its crystal 0.02% fast.

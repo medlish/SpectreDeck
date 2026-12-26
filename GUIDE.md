@@ -106,7 +106,7 @@ If it stays on the relay, try these in order:
 | --- | --- |
 | "No controller" at the top | Close rekordbox and other DJ software, then plug the controller in again |
 | No sound, or the sound device does not open | Close rekordbox, choose the ASIO entry under Preferences, Audio |
-| CUE lights up but the headphones stay silent | With ASIO, choose the headphone output under Preferences, Audio. Turn the headphone mix towards CUE. If it stays silent, press "Copy sound report" there and send us the text |
+| CUE lights up but the headphones stay silent | With ASIO, choose the headphone output under Preferences, Audio. Turn the headphone mix towards CUE. If it stays silent, press "Copy report" there and send us the text |
 | Crackling, dull or broken sound | Look at "Interruptions" under Preferences, Audio. If the number grows, raise the buffer to 5 or 10 ms. Plug the controller straight into the PC, not into a hub, and use the laptop's charger |
 | Sound but no CUE with an ASIO driver | Choose the Headphones output under Preferences, Audio. The DDJ-FLX6 and FLX4 work best without ASIO: take the normal entry with their name and Exclusive mode |
 | Nothing in the headphones | Under Preferences, Audio choose the controller itself as sound device (the DDJ-FLX6 and FLX4 have no ASIO entry: take the normal one with their name) and switch on **Exclusive mode**. "Headphone output found" must appear below. Then press CUE on a channel, turn HEADPHONES MIX to CUE and raise HEADPHONES LEVEL |
@@ -119,3 +119,9 @@ If it stays on the relay, try these in order:
 | A knob does nothing | Turn it through the value on screen (orange mark) |
 | The jog displays of the DDJ-FLX10 don't show the tempo range or loop length | Switch on **Like in rekordbox** under Preferences, Controller |
 | The jog displays of the DDJ-FLX10 look wrong | Load the track again, or switch the displays off and on under Preferences, Controller |
+
+## Reporting a problem
+
+**Preferences, General, Copy report** puts everything we need on the clipboard: your sound device, the controller's messages, errors, and how the decks line up. Paste it into an [issue](https://github.com/medlish/SpectreDeck/issues). If the program closed by itself, open the log folder there and attach the newest file instead. SpectreDeck keeps the logs of the last ten starts in `%APPDATA%\SpectreDeck\logs`. They contain no track names, session codes or library key, and nothing is ever sent by itself.
+
+**Your controller isn't fully supported?** Start SpectreDeck, use each button, knob and fader once in the order that the issue form "My controller" lists, and send the report. It shows which code each control has, and that is what we need to add it.

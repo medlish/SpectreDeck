@@ -427,6 +427,27 @@ fn parser(port: &str, custom: &[Bind]) -> Parser {
     let p = profile(port);
     Parser::new(&merged(p.binds, custom), p.steps)
 }
+/// Writes each control into the log the first times it is used, with what it
+/// does here. Controls that do nothing yet get more lines: from those, a new
+/// controller can be worked out.
+#[derive(Default)]
+struct Diary(HashMap<(u8, u8), u8>);
+impl Diary {
+    fn line(&mut self, m: &[u8], does: Option<String>) -> Option<String> {
+        let long = m.first() == Some(&0xF0);
+        // Clock and other constant signals say nothing about a control.
+        if m.is_empty() || m[0] > 0xF0 { return None; }
+        let n = self.0.entry((m[0], if long { 0 } else { *m.get(1)? })).or_insert(0);
+        if *n >= if does.is_some() { 1 } else { 6 } { return None; }
+        *n += 1;
+        let hex: Vec<String> = m.iter().take(24).map(|b| format!("{b:02X}")).collect();
+        Some(format!("{}{} -> {}", hex.join(" "), if m.len() > 24 { " …" } else { "" }, does.unwrap_or("nothing".into())))
+    }
+}
+/// What an input does, in words for the log.
+fn does(i: &Input) -> Option<String> {
+    match i { Input::Act(a, _) => Some(format!("{a:?}")), Input::Hw(a, _) => Some(format!("{a:?} (position)")), _ => Some("something else".into()) }
+}
 fn merged(mut v: Vec<Bind>, custom: &[Bind]) -> Vec<Bind> {
     v.retain(|b| !custom.iter().any(|c| c.status == b.status && c.data == b.data));
     v.extend_from_slice(custom);
@@ -439,6 +460,7 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
         let mut ins: HashMap<String, midir::MidiInputConnection<()>> = HashMap::new();
         let mut outs: HashMap<String, (Look, Painter, midir::MidiOutputConnection)> = HashMap::new();
         let mut frame = 0u32;
+        let mut refused = std::collections::HashSet::<String>::new();
         // The jog displays: whether they show waveforms, and the last sign of life.
         let mut shown_fx = (String::new(), String::new(), 0.0);
         let (mut waves, mut alive) = (false, std::time::Instant::now());
@@ -447,6 +469,7 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
         loop {
             if let Ok(probe) = midir::MidiInput::new("SpectreDeck scan") {
                 let found: Vec<(String, midir::MidiInputPort)> = probe.ports().into_iter().filter_map(|p| probe.port_name(&p).ok().map(|n| (n, p))).filter(|(n, _)| !n.contains("Midi Through")).collect();
+                for n in ins.keys().filter(|n| !found.iter().any(|f| &f.0 == *n)) { crate::log::note(format!("Controller gone: {n}")); }
                 ins.retain(|n, _| found.iter().any(|f| &f.0 == n));
                 outs.retain(|n, _| found.iter().any(|f| &f.0 == n));
                 // Assignments changed in rekordbox count at once, even while both run.
@@ -469,6 +492,7 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                     let mut held: HashMap<(u8, u8), Action> = HashMap::new();
                     let (mut mine, mut seen) = { let s = sh.lock(); (s.own(&port_name), s.changed) };
                     let mut prs = parser(&port_name, &mine);
+                    let mut diary = Diary::default();
                     let cb = move |_: u64, m: &[u8], _: &mut ()| {
                         let (mut pressed, mut handled) = (None, false);
                         let mut s = sh.lock();
@@ -505,6 +529,7 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                         }
                         if handled {
                             drop(s);
+                            if let Some(l) = diary.line(m, pressed.as_ref().and_then(does).or(Some("a pad without a function".into()))) { crate::log::note(l); }
                             if let Some(i) = pressed { let _ = tx.send(i); }
                             return;
                         }
@@ -520,12 +545,18 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                         }
                         let own = mine.iter().any(|c| c.status == m[0] && m.get(1) == Some(&c.data));
                         drop(s);
-                        if let Some(i) = prs.parse(m) {
+                        let i = prs.parse(m);
+                        if let Some(l) = diary.line(m, i.as_ref().and_then(does)) { crate::log::note(l); }
+                        if let Some(i) = i {
                             if let (Some(d), true) = (hand_on(m, &i), ddj && !own) { let _ = tx.send(Input::Act(Action::Layer(d), 1.0)); }
                             let _ = tx.send(i);
                         }
                     };
-                    if let Ok(c) = mi.connect(&port, "spectredeck-in", cb, ()) {
+                    let c = mi.connect(&port, "spectredeck-in", cb, ());
+                    if let Err(e) = &c { if refused.insert(name.clone()) { crate::log::note(format!("Controller {name} could not be opened: {e}. Perhaps another program uses it")); } }
+                    if let Ok(c) = c {
+                        refused.remove(&name);
+                        { let p = profile(&name); crate::log::note(format!("Controller connected: {name}, {} known controls, xdj {}, flx10 {}, {} steps per turn", p.binds.len(), p.xdj, p.flx10, p.steps)); }
                         ins.insert(name.clone(), c);
                         if let Ok(mo) = midir::MidiOutput::new("SpectreDeck") {
                             // Windows numbers inputs and outputs differently ("1- DDJ-FLX4").
@@ -627,6 +658,16 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_log_shows_what_each_control_does() {
+        let mut d = Diary::default();
+        assert_eq!(d.line(&[0x90, 0x0B, 0x7F], Some("Play(0)".into())).unwrap(), "90 0B 7F -> Play(0)");
+        assert_eq!(d.line(&[0x90, 0x0B, 0x00], Some("Play(0)".into())), None, "known ones once");
+        let n = (0..100).filter(|i| d.line(&[0xB0, 0x44, *i], None).is_some()).count();
+        assert_eq!(n, 6, "unknown ones a few times, to see how they count");
+        assert!(d.line(&[0xF8], None).is_none() && d.line(&[], None).is_none() && d.line(&[0x90], None).is_none());
+        assert!(d.line(&[0xF0, 1, 2, 0xF7], None).unwrap().starts_with("F0 01 02 F7"));
+    }
     #[test]
     fn messages() {
         let mut p = parser("DDJ-FLX4 MIDI 1", &[]);

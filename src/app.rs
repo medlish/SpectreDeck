@@ -153,7 +153,7 @@ pub struct App {
     defaults_in: bool, began: Instant, /** When something to remember last changed. */ unsaved: Option<Instant>,
     /// A surprise playing on a deck, and its pictures.
     egg: [Option<(Egg, Instant)>; DECKS], film: Vec<(Egg, Vec<TextureHandle>)>,
-    code: String, joining: bool, notice: Option<(String, Instant)>, /** The recording the notice is about. */ saved: Option<PathBuf>, /** The last press of a LOAD button. */ pressed_load: Option<(usize, Instant)>, show_settings: bool, devices: Vec<(String, String)>, /** The track being dragged out of the list, and where it can go. */ drag: Option<Row>, drops: Vec<(Rect, usize)>, /** Asked to end the recording. */ stopping: bool, /** Asked to close while something plays. */ closing: bool, sure: bool, /** The deck whose waveform the mouse holds. */ grab: Option<usize>, learn: usize, tab: usize, /** Scroll position and height of the tree and the track list. */ scrolled: [(f32, f32); 2], copied: Option<Instant>, zoom: f32,
+    code: String, joining: bool, notice: Option<(String, Instant)>, /** The recording the notice is about. */ saved: Option<PathBuf>, /** There was no sound a moment ago. */ mute: bool, /** The last press of a LOAD button. */ pressed_load: Option<(usize, Instant)>, show_settings: bool, devices: Vec<(String, String)>, /** The track being dragged out of the list, and where it can go. */ drag: Option<Row>, drops: Vec<(Rect, usize)>, /** Asked to end the recording. */ stopping: bool, /** Asked to close while something plays. */ closing: bool, sure: bool, /** The deck whose waveform the mouse holds. */ grab: Option<usize>, learn: usize, tab: usize, /** Scroll position and height of the tree and the track list. */ scrolled: [(f32, f32); 2], copied: Option<Instant>, zoom: f32,
     /// Which deck the left and right panel show, as with the controller's deck buttons.
     shown_decks: [usize; 2],
     /// What the other DJ was last told you are looking at.
@@ -216,7 +216,7 @@ impl App {
         let mut a = Self {
             node, set, files: Files::start(), lib: None, marks: HashMap::new(), lib_error: String::new(), tree: vec![], open_list: None, rows: vec![], search: String::new(), shown: vec![], sel: 0, scroll_to: false,
             in_tree: false, open_folders: HashSet::new(), tree_sel: 0, tree_scroll: false, sort: (Column::List, true), wide: false, thumbs: Thumbs::new(&cc.egui_ctx),
-            row_of: HashMap::new(), loading_row: Default::default(), overview: Default::default(), defaults_in: false, began: Instant::now(), unsaved: None, pressed_load: None, egg: [None; DECKS], film: vec![],
+            row_of: HashMap::new(), loading_row: Default::default(), overview: Default::default(), defaults_in: false, began: Instant::now(), unsaved: None, mute: false, pressed_load: None, egg: [None; DECKS], film: vec![],
             code: String::new(), joining: false, notice: None, saved: None, show_settings: args.settings, devices: audio::devices(), drag: None, drops: vec![], stopping: false, closing: false, sure: false, grab: None, learn: 0, tab: 0, scrolled: [(0.0, 300.0); 2], copied: None, zoom: 0.0, shown_decks: [0, 1], told: None, had_cue: [false; DECKS + 1], gaps: (0, Instant::now()), warned: None, example: args.example.then(Instant::now), args,
         };
         (a.zoom, a.wide) = (a.set.zoom, a.set.browser.wide);
@@ -495,13 +495,14 @@ impl App {
             }
             t.push('\n');
         }
-        t
+        t + "\nLog, newest last:\n" + &crate::log::tail()
     }
     /// Interruptions of the sound: says what helps, once in a while.
     fn check_sound(&mut self) {
         let n = self.node.meters.dropouts.load(std::sync::atomic::Ordering::Relaxed);
         if self.gaps.1.elapsed() < Duration::from_secs(10) { return; }
         let new = n.wrapping_sub(self.gaps.0);
+        if new > 0 { crate::log::note(format!("Sound interrupted {new} times in ten seconds, load {:.0}%", self.node.meters.load.load(std::sync::atomic::Ordering::Relaxed) as f32 / 10.0)); }
         self.gaps = (n, Instant::now());
         // The first ones come with starting up.
         if new < 4 || self.began.elapsed() < Duration::from_secs(25) || self.warned.map_or(false, |t| t.elapsed() < Duration::from_secs(180)) { return; }
@@ -805,6 +806,9 @@ fn catch_sign(ctx: &Context, m: &Miss, ago: f64, mid: Pos2) {
     p.rect_filled(Rect::from_center_size(pos2(own, y), vec2(9.0, 22.0)), 2.0, c.gamma_multiply(a));
 }
 fn short_text(s: &str, n: usize) -> String { if s.chars().count() <= n { s.into() } else { s.chars().take(n - 1).chain(['…']).collect() } }
+fn show_folder(d: &std::path::Path) {
+    let _ = std::process::Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" }).arg(d).spawn();
+}
 /// Opens the file manager with this file selected.
 fn show_file(p: &std::path::Path) {
     #[cfg(windows)]
@@ -938,7 +942,7 @@ fn big_wave(ui: &mut Ui, r: Rect, v: &View, d: usize, now: f64, span: f64) {
 }
 
 impl eframe::App for App {
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.set.save(); self.node.close(); }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.set.save(); self.node.close(); crate::log::note("Closed"); crate::log::flush(); }
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         while let Ok(e) = self.node.ui.try_recv() {
             match e {
@@ -1843,8 +1847,12 @@ impl App {
                 ui.label(RichText::new(dj.cloned().unwrap_or("No controller".into())).color(MUTED)).on_hover_text(ctl.join("\n"));
                 ui.add_space(8.0);
                 match &a.error {
-                    Some(e) => { ui.add(Label::new(RichText::new(e).color(CUE)).truncate()).on_hover_text(e); }
-                    None => { ui.label(RichText::new(if a.latency_ms > 0.0 { format!("Sound delay {:.1} ms", a.latency_ms) } else { a.text.clone() }).color(MUTED)).on_hover_text(format!("{}\nInterruptions: {}", a.text, self.node.meters.dropouts.load(std::sync::atomic::Ordering::Relaxed))); }
+                    Some(e) => {
+                        self.mute = true;
+                        if ui.button("Try again").on_hover_text("Happens by itself when the device is connected").clicked() { let _ = self.node.cmd.send(Cmd::Audio(self.set.audio.clone())); }
+                        ui.add(Label::new(RichText::new(e).color(CUE)).truncate()).on_hover_text(e);
+                    }
+                    None => { if self.mute && a.block_s > 0.0 && a.text != "Starting sound…" { self.mute = false; self.say(format!("The sound is on again: {}.", a.text)); } ui.label(RichText::new(if a.latency_ms > 0.0 { format!("Sound delay {:.1} ms", a.latency_ms) } else { a.text.clone() }).color(MUTED)).on_hover_text(format!("{}\nInterruptions: {}", a.text, self.node.meters.dropouts.load(std::sync::atomic::Ordering::Relaxed))); }
                 }
             });
         });
@@ -1926,7 +1934,7 @@ impl App {
                     let load = self.node.meters.load.load(std::sync::atomic::Ordering::Relaxed) as f32 / 10.0;
                     ui.label(RichText::new(format!("Interruptions: {gaps}, processor time used for sound: {load:.0}%")).color(MUTED));
                     ui.label(RichText::new("Lower is faster. Raise the buffer if you hear crackling.").color(MUTED));
-                    if ui.button("Copy sound report").on_hover_text("Copies your sound settings and how the decks line up, to send to someone who can help. No track names.").clicked() { let v = self.node.view.lock().clone(); let t = self.report(&v); ui.ctx().copy_text(t); self.say("The sound report is copied. Paste it into a message.".into()); }
+                    if ui.button("Copy report").on_hover_text("Copies your sound settings, how the decks line up, and what happened since the start, to send to someone who can help. No track names.").clicked() { let v = self.node.view.lock().clone(); let t = self.report(&v); ui.ctx().copy_text(t); self.say("The report is copied. Paste it into a message.".into()); }
                 });
                 ui.end_row();
                 ui.label("PC master out");
@@ -2123,6 +2131,15 @@ impl App {
                 ui.label("Connection");
                 if ui.checkbox(&mut self.set.upnp, "Let the router open a port by itself (UPnP)").on_hover_text("Gives you a direct connection more often. The router closes the port again after the session. Counts from the next session on.").changed() { self.node.upnp.store(self.set.upnp, std::sync::atomic::Ordering::Relaxed); save = true; }
                 ui.end_row();
+                ui.label("Something wrong?");
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button("Copy report").clicked() { let v = self.node.view.lock().clone(); let t = self.report(&v); ui.ctx().copy_text(t); self.say("The report is copied. Paste it into a message.".into()); }
+                        if let Some(d) = crate::log::folder() { if ui.button("Open log folder").clicked() { crate::log::flush(); show_folder(&d); } }
+                    });
+                    ui.label(RichText::new("Sound device, controller messages and errors. No track names.").color(MUTED));
+                });
+                ui.end_row();
                 ui.label("Surprises");
                 if ui.checkbox(&mut self.set.eggs, "Easter eggs").changed() { save = true; }
                 ui.end_row();
@@ -2162,6 +2179,10 @@ impl App {
 use egui::Grid as Grid2;
 
 pub fn run(args: Args) -> eframe::Result {
+    if let Some(d) = settings_path().and_then(|p| Some(p.parent()?.join("logs"))) { crate::log::start(d); }
+    crate::log::note(format!("{NAME} {VERSION}, {} {}, {} processors", std::env::consts::OS, std::env::consts::ARCH, std::thread::available_parallelism().map_or(0, |n| n.get())));
+    #[cfg(windows)]
+    crate::log::note(crate::asio::windows());
     let vp = ViewportBuilder::default().with_title(format!("{NAME} {VERSION}")).with_inner_size([1360.0, 860.0]).with_min_inner_size([1180.0, 720.0]).with_maximized(!args.window)
         .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default());
     // The screen waits for vsync; sound and controls run on their own threads.

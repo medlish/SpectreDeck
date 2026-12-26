@@ -7,7 +7,7 @@ use crate::audio::{AudioCfg, AudioInfo, Rt};
 use anyhow::{anyhow, bail, Result};
 use parking_lot::Mutex;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering::*};
 use windows_sys::core::GUID;
 use windows_sys::Win32::System::{Com::*, Registry::*, Threading::*};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -59,6 +59,7 @@ static OPEN: Mutex<()> = Mutex::new(());
 pub fn show_panel() { PANEL.store(true, Relaxed); }
 
 unsafe extern "C" fn on_switch(i: i32, _: i32) {
+    TURNS.fetch_add(1, Relaxed);
     let s = STREAM.load(Acquire);
     if s.is_null() { return; }
     let s = &mut *s;
@@ -128,6 +129,8 @@ pub fn drivers() -> Vec<String> {
     v
 }
 
+/// Counts the blocks the driver has asked for.
+static TURNS: AtomicU32 = AtomicU32::new(0);
 struct Guard(*mut Drv);
 impl Guard {
     fn v(&self) -> &Vtbl { unsafe { &*(*self.0).v } }
@@ -140,21 +143,35 @@ impl Guard {
 }
 impl Drop for Guard { fn drop(&mut self) { unsafe { (self.v().release)(self.0); } } }
 
+/// Loads the driver and connects it to its device.
+unsafe fn load(driver: &str) -> Result<Guard> {
+    let id = read(&format!("SOFTWARE\\ASIO\\{driver}"), "CLSID").ok_or_else(|| anyhow!("The {driver} driver is no longer installed"))?;
+    CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+    let mut clsid: GUID = std::mem::zeroed();
+    if CLSIDFromString(wide(&id).as_ptr(), &mut clsid) != 0 { bail!("The {driver} driver is not installed correctly"); }
+    let mut p = std::ptr::null_mut();
+    // ASIO drivers use their class id as interface id, too.
+    if CoCreateInstance(&clsid, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &clsid, &mut p) != 0 || p.is_null() { bail!("The {driver} driver could not be loaded"); }
+    let g = Guard(p as *mut Drv);
+    let (d, v) = (g.0, g.v());
+    if (v.init)(d, GetDesktopWindow() as *mut c_void) == 0 { return Err(g.why(&format!("{driver} did not start. Connect the controller and close other DJ software"))); }
+    Ok(g)
+}
+/// Whether the driver finds its device now.
+pub fn ready(driver: &str) -> Result<()> { let _one = OPEN.lock(); unsafe { load(driver).map(|_| ()) } }
+
+/// Which Windows this is, for the log.
+pub fn windows() -> String {
+    let k = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    format!("{} {}, build {}", read(k, "ProductName").unwrap_or_default(), read(k, "DisplayVersion").unwrap_or_default(), read(k, "CurrentBuild").unwrap_or_default())
+}
 /// Runs until `stop`. Returns `Ok(true)` when the driver asks to be reopened.
 pub fn run(driver: &str, cfg: &AudioCfg, make: &mut dyn FnMut(f64) -> Option<Rt>, info: &Mutex<AudioInfo>, stop: &AtomicBool) -> Result<bool> {
     let _one = OPEN.lock();
     RESET.store(false, Relaxed);
-    let id = read(&format!("SOFTWARE\\ASIO\\{driver}"), "CLSID").ok_or_else(|| anyhow!("The {driver} driver is no longer installed"))?;
     unsafe {
-        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
-        let mut clsid: GUID = std::mem::zeroed();
-        if CLSIDFromString(wide(&id).as_ptr(), &mut clsid) != 0 { bail!("The {driver} driver is not installed correctly"); }
-        let mut p = std::ptr::null_mut();
-        // ASIO drivers use their class id as interface id, too.
-        if CoCreateInstance(&clsid, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &clsid, &mut p) != 0 || p.is_null() { bail!("The {driver} driver could not be loaded"); }
-        let g = Guard(p as *mut Drv);
+        let g = load(driver)?;
         let (d, v) = (g.0, g.v());
-        if (v.init)(d, GetDesktopWindow() as *mut c_void) == 0 { return Err(g.why(&format!("{driver} did not start. Connect the controller and close other DJ software"))); }
         let (mut ni, mut no) = (0, 0);
         if (v.channels)(d, &mut ni, &mut no) != 0 || no < 2 { return Err(g.why("This driver has no outputs")); }
 
@@ -209,14 +226,21 @@ pub fn run(driver: &str, cfg: &AudioCfg, make: &mut dyn FnMut(f64) -> Option<Rt>
             drop(Box::from_raw(s));
         };
         if (v.start)(d) != 0 { let e = g.why("The driver did not start playing"); close(); return Err(e); }
+        let lo_size = lo;
         let (mut li, mut lo) = (0, 0);
         (v.latencies)(d, &mut li, &mut lo);
+        crate::log::note(format!("Sound runs: {driver} (ASIO), {rate} Hz, block {frames} of {lo_size}..{hi}, outputs {names:?}, master {main}, headphones {phones:?}"));
         *info.lock() = AudioInfo { outs: names.clone(), pair: (main, phones.unwrap_or(-1)), text: driver.to_string(), error: None, block_s: frames as f64 / rate, latency_ms: lo.max(frames) as f64 / rate * 1000.0, headphones: phones.is_some(), asio: true, reopen: false };
 
         // Some drivers talk to their panel through this thread's message queue.
         let mut m: MSG = std::mem::zeroed();
+        let (mut turns, mut last) = (TURNS.load(Relaxed), std::time::Instant::now());
         while !stop.load(Relaxed) && !RESET.load(Relaxed) {
             while PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 { TranslateMessage(&m); DispatchMessageW(&m); }
+            // An unplugged controller says nothing: the driver just stops asking for sound.
+            let n = TURNS.load(Relaxed);
+            if n != turns { turns = n; last = std::time::Instant::now(); }
+            if last.elapsed().as_secs() >= 3 { close(); bail!("{driver} stopped responding. Is the controller switched on and connected?"); }
             if PANEL.swap(false, Relaxed) { (v.panel)(d); }
             Sleep(5);
         }

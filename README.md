@@ -28,7 +28,7 @@ New here? The [guide](GUIDE.md) covers setting up, opening and joining a session
 
 CDJs and separate DJM mixers are not supported. The two DJs can use different models.
 
-Have you tried one that isn't marked as tested? Tell us how play, cue, jog wheels, loops, pads and headphones worked.
+Have you tried one that isn't marked as tested, or do you want to help us add yours? Open an [issue](https://github.com/medlish/SpectreDeck/issues/new/choose) with the form "My controller". It takes about five minutes.
 
 ## Try it
 
@@ -137,6 +137,7 @@ All traffic is encrypted end to end between the two computers (QUIC with TLS 1.3
 | `src/thumbs.rs` | Artwork and small waveforms for the track list |
 | `src/files.rs` | Checks in the background whether the tracks' files are there |
 | `src/record.rs` | Recording |
+| `src/log.rs` | Log files |
 | `src/preview.rs` | Track preview in the headphones |
 | `src/rbmidi.rs` | Reads MIDI mappings made in rekordbox |
 | `src/partner.rs` | What the other DJ is doing, in words |

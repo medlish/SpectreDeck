@@ -113,3 +113,23 @@ fn a_second_press_beats_the_first() {
     let t = v.decks[1].t.max(v.decks[0].t) + 1.0;
     assert!((v.decks[0].pos_at(t) - v.decks[1].pos_at(t)).abs() < 1e-9);
 }
+
+/// The controller is switched on after the program, and later loses its cable.
+#[cfg(not(windows))]
+#[test]
+fn sound_starts_when_the_device_appears() {
+    let p = std::env::temp_dir().join(format!("spectredeck-device-{}", std::process::id()));
+    let _ = std::fs::remove_file(&p);
+    let n = Node::start(AudioCfg { device: format!("file:{}", p.display()), ..Default::default() }, vec![], false, false);
+    wait("error", 5, || n.audio.lock().error.is_some());
+    n.cmd.send(Cmd::Load(0, Job::for_file(&wav("late", 128.0, 30)))).unwrap();
+    wait("load", 20, || n.view.lock().tracks[0].is_some());
+    n.input.send(Input::Act(Action::Play(0), 1.0)).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(n.audio.lock().error.is_some());
+    std::fs::write(&p, "").unwrap();
+    wait("sound", 8, || { let a = n.audio.lock(); a.error.is_none() && a.text == "Silent test output" });
+    // The track that was loaded before is heard.
+    wait("music", 5, || f32::from_bits(n.meters.level[0].load(std::sync::atomic::Ordering::Relaxed)) > 0.01);
+    let _ = std::fs::remove_file(&p);
+}

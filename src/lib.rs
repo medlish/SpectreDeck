@@ -17,6 +17,7 @@ pub mod files;
 pub mod fx;
 pub mod keys;
 pub mod library;
+pub mod log;
 pub mod midi;
 pub mod model;
 pub mod net;
