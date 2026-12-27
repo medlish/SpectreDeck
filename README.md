@@ -135,7 +135,7 @@ All traffic is encrypted end to end between the two computers (QUIC with TLS 1.3
 | `src/fx.rs` | Beat FX and Color FX |
 | `src/eggs.rs` | Read it if you don't mind spoilers |
 | `src/stretch.rs` | Master Tempo and key shift, with `third_party/rubberband` |
-| `src/players.rs` | Listens to single players over HID (trial) |
+| `src/players.rs` | Wheel and tempo slider of single players over HID |
 | `src/screens.rs` | Waveforms on the DDJ-FLX10's jog displays |
 | `src/midi.rs` | Controller profiles, lights, assigning controls |
 | `src/net.rs` | Encrypted peer-to-peer connection (iroh), clock, track transfer |
@@ -177,6 +177,8 @@ rekordbox encrypts its library file. This source does not contain the key, so a 
 Master Tempo uses the [Rubber Band Library](https://breakfastquay.com/rubberband/) by Particular Programs Ltd (GPL, source in `third_party/rubberband`).
 
 The jog display messages were worked out by [Veezuhz](https://github.com/Veezuhz/Mixxx_FLX10_Controller_Mapping), [Loui1979](https://github.com/Loui1979/MIXXX-FLX10) and [cccgi](https://github.com/cccgi/RPi-DJ).
+
+The XDJ-700's HID messages are those of the first CDJ-2000, worked out by Ilkka Tuohela and Sean M. Pappalardo for Mixxx.
 
 Controller codes were cross-checked with the [Mixxx](https://mixxx.org) project (DDJ-SB3, wheel sizes) and with the profiles of Recordbox by Adam Sardo (DDJ-REV1, SX3, SR2, SZ2, 1000SRT). The [CDJ HID protocol notes](https://github.com/Swiftb0y/CDJHidProtocol) by Swiftb0y describe the same display report on an older player. Typeface: Barlow Semi Condensed (SIL Open Font License, `assets/OFL.txt`).
 

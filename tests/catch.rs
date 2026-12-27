@@ -386,31 +386,14 @@ fn the_other_dj_is_visible() {
 #[test]
 fn color_fx_off_with_the_second_press() {
     let on = |t: &Two| pick(t.0[0].mix[CFX].v, 8.0);
-    let step = |t: &mut Two, k: u8, v: f64, wait: f64| { t.1 += wait; let now = t.1; t.0[0].input(Input::Act(Action::ColorFx(k), v), now); };
-    // As the DDJ-FLX10 does it: "on" with one press, "off" with the next.
+    // An ordinary button, or the one on screen.
     let mut t = Two::new();
-    for wait in [0.4, 0.8, 2.0, 0.3] {
-        step(&mut t, 2, 1.0, 1.0); assert_eq!(on(&t), 2, "first press");
-        step(&mut t, 2, 0.0, wait); assert_eq!(on(&t), 7, "second press, after {wait} s");
-    }
-    // Changing over, whether or not the unit also reports the old one as off.
-    step(&mut t, 2, 1.0, 1.0); step(&mut t, 3, 1.0, 1.0); step(&mut t, 2, 0.0, 0.002); assert_eq!(on(&t), 3);
-    step(&mut t, 3, 0.0, 1.0); assert_eq!(on(&t), 7);
-    // Chosen on screen or by the partner meanwhile: every press still does something.
-    step(&mut t, 1, 1.0, 1.0); t.settle(); t.act(1, Action::ColorFx(4), 1.0); assert_eq!(on(&t), 4);
-    step(&mut t, 1, 0.0, 1.0); assert_eq!(on(&t), 1);
-    // Connecting, the FLX10 reports all six as off. That is no press and teaches nothing.
-    let mut t = Two::new();
-    for round in 0..3 {
-        for k in 0..6 { step(&mut t, k, 0.0, if k == 0 { 1.0 } else { 0.0001 }); assert_eq!(on(&t), 5, "round {round}"); }
-    }
-    step(&mut t, 2, 1.0, 1.0); step(&mut t, 2, 0.0, 0.2); assert_eq!(on(&t), 2, "a slow press of an ordinary button");
-    // An ordinary button, which says "off" when let go.
-    let mut t = Two::new();
-    for held in [0.08, 0.1, 0.4, 3.0] {
-        step(&mut t, 0, 1.0, 1.0); step(&mut t, 0, 0.0, held); assert_eq!(on(&t), 0, "first press, held {held} s");
-        step(&mut t, 0, 1.0, 1.0); step(&mut t, 0, 0.0, held); assert_eq!(on(&t), 7, "second press, held {held} s");
-    }
+    for _ in 0..2 { t.act(0, Action::ColorFx(2), 1.0); t.act(0, Action::ColorFx(2), 0.0); assert_eq!(on(&t), 2); t.act(0, Action::ColorFx(2), 1.0); t.act(0, Action::ColorFx(2), 0.0); assert_eq!(on(&t), 7); }
+    // The DDJ-FLX10's tell their state, and once more what our lights changed.
+    t.act(0, Action::ColorState(5), 1.0); assert_eq!(on(&t), 5);
+    t.act(0, Action::ColorState(5), 1.0); assert_eq!(on(&t), 5, "our own light coming back");
+    t.act(0, Action::ColorState(1), 1.0); t.act(0, Action::ColorState(5), 0.0); assert_eq!(on(&t), 1, "changing over");
+    t.act(0, Action::ColorState(1), 0.0); assert_eq!(on(&t), 7);
 }
 
 #[test]

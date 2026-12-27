@@ -2007,7 +2007,7 @@ impl App {
                             if d != was { m.decks.insert(n, d); }
                         });
                     }
-                    if ui.checkbox(&mut self.set.player_hid, "Try the finer HID connection").on_hover_text("For a player set to HID instead of USB MIDI. A trial: SpectreDeck only listens and sends nothing to the player.").changed() { self.node.players.want.store(self.set.player_hid, Relaxed); save = true; }
+                    if ui.checkbox(&mut self.set.player_hid, "Finer wheel and tempo slider (HID)").on_hover_text("Reads the exact wheel position and 2000 tempo steps, besides the player's USB MIDI. SpectreDeck only listens and sends nothing to the player.").changed() { self.node.players.want.store(self.set.player_hid, Relaxed); save = true; }
                     if self.set.player_hid {
                         ui.add(Label::new(RichText::new(self.node.players.text.lock().clone()).color(MUTED)).wrap());
                     }

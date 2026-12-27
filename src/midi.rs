@@ -81,7 +81,7 @@ fn built_in(port: &str) -> Profile {
         if flx10 { for (k, a) in [(0x64, KeyShift(d, 0)), (0x65, KeySync(d)), (0x61, BeatJump(d, -16.0)), (0x62, BeatJump(d, 16.0)), (0x16, Assign(d, 0.0)), (0x1D, Assign(d, 0.5)), (0x18, Assign(d, 1.0))] { b(d, k, a); } }
     }
     if flx10 {
-        for i in 0..6 { b(6, i, ColorFx(i)); b(6, 8 + i, ColorFx(i)); }
+        for i in 0..6 { b(6, i, ColorState(i)); b(6, 8 + i, ColorFx(i)); }
         for i in 0..14 { b(4, 0x20 + i, FxType(i)); }
         // Microphone and sampler: nothing of ours to work on.
         for i in 5..7 { b(4, 0x10 + i, FxCh(i)); }
@@ -491,8 +491,10 @@ pub struct Shared {
     pub turns: HashMap<String, f64>,
     /// The deck each single player works, by port. Without an entry its MIDI channel says it.
     pub decks: HashMap<String, usize>,
-    /// A single player is understood over HID: its MIDI would say everything twice.
+    /// A single player's wheel and tempo slider come over HID: not from its MIDI as well.
     pub hid: bool,
+    /// What the player last said over MIDI.
+    pub said: Said,
     /// Measuring now: which port, and the steps so far. The wheels move no deck meanwhile.
     pub counting: Option<(String, f64)>,
     pub last: String,
@@ -515,6 +517,8 @@ pub struct Shared {
     /// Counts changes to the assignments, for every port to notice.
     changed: u32,
 }
+#[derive(Clone, Copy, Default)]
+pub struct Said { pub count: u32, pub tempo: Option<(f64, std::time::Instant)> }
 pub type MidiShared = Arc<Mutex<Shared>>;
 
 fn parser(port: &str, custom: &[Bind], steps: Option<f64>) -> Parser {
@@ -590,16 +594,27 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                     let mut prs = parser(&port_name, &mine, turn);
                     let wheels: Vec<(u8, u8)> = profile(&name).binds.iter().filter(|b| b.kind == Kind::Wheel).map(|b| (b.status, b.data)).collect();
                     let mut diary = Diary::default();
-                    let mut colours = 0;
+                    let (mut colours, mut last, mut run) = (0, std::time::Instant::now(), 0);
                     let cb = move |_: u64, m: &[u8], _: &mut ()| {
                         let own_deck;
                         let mut m = m;
                         let (mut pressed, mut handled) = (None, false);
                         let mut s = sh.lock();
-                        if player && s.hid { return; }
+                        if player { if let &[st, k, v] = m {
+                            s.said.count += 1;
+                            if st & 0xF0 == 0xB0 && k == 0x1D { s.said.tempo = Some((v as f64 / 127.0 * 2.0 - 1.0, std::time::Instant::now())); }
+                            // The wheel and the tempo slider come over HID, finer.
+                            if s.hid && matches!((st & 0xF0, k), (0xB0, 0x1D | 0x10 | 0x30) | (0x90 | 0x80, 0x20)) { return; }
+                        } }
                         if let (true, Some(d @ 0..=3), &[st, k, v]) = (player, s.decks.get(&port_name).copied(), m) { if (0x80..0xF0).contains(&st) { own_deck = [st & 0xF0 | d as u8, k, v]; m = &own_deck; } }
-                        // How these buttons count is not settled: their every message is worth a line.
-                        if let (true, &[0x96, k @ 0..=0x15, v]) = (flx10 && colours < 60, m) { colours += 1; crate::log::note(format!("Color FX button 96 {k:02X} {v:02X}")); }
+                        // The unit tells the state of everything at once now and then. Its Color FX
+                        // buttons know nothing yet of what was chosen: that is no press.
+                        run = if last.elapsed().as_millis() < 3 { run + 1 } else { 0 };
+                        last = std::time::Instant::now();
+                        if let (true, &[0x96, k @ 0..=0x15, v]) = (flx10, m) {
+                            if colours < 60 { colours += 1; crate::log::note(format!("Color FX button 96 {k:02X} {v:02X}{}", if run > 8 { ", a report" } else { "" })); }
+                            if run > 8 { s.relight = true; return; }
+                        }
                         if s.changed != seen { seen = s.changed; mine = s.own(&port_name); let t = s.turns.get(&port_name).copied(); prs = parser(&port_name, &mine, t); }
                         if let (Some(c), &[st, k, v, ..]) = (&mut s.counting, m) { if wheels.contains(&(st, k)) { if c.0.is_empty() { c.0 = port_name.clone(); } if c.0 == port_name { c.1 += v as f64 - 64.0; } return; } }
                         if let &[st, k, v, ..] = m {
@@ -925,7 +940,7 @@ mod tests {
         assert_eq!(t[2][9..19], [0x00, 0x0C, 0, 0, 2, 0xE, 0xE, 0, 0, 0]);
         assert_eq!(t[1][11], 0x31);
         let mut p = parser("DDJ-FLX10", &[], None);
-        assert!(matches!(p.parse(&[0x96, 0x05, 0x7F]), Some(Input::Act(Action::ColorFx(5), _))));
+        assert!(matches!(p.parse(&[0x96, 0x05, 0x7F]), Some(Input::Act(Action::ColorState(5), _))));
         assert!(matches!(p.parse(&[0x94, 0x2B, 0x7F]), Some(Input::Act(Action::FxType(11), _))));
         assert!(matches!(p.parse(&[0x94, 0x14, 0x7F]), Some(Input::Act(Action::FxCh(4), _))));
         p.parse(&[0xB4, 0x02, 0x40]);

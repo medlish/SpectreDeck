@@ -228,7 +228,7 @@ impl Brain {
                 let mut l = midi::Panel::default();
                 let blink = (now * 2.0).rem_euclid(1.0) < 0.5;
                 let (color, kind) = (pick(self.core.mix[CFX].v, 8.0), pick(self.core.mix[FX_TYPE].v, 16.0).min(crate::fx::NAMES.len() - 1));
-                for i in 0..6 { l.lamps.push((Action::ColorFx(i), (color == i as usize && blink).into())); }
+                for i in 0..6 { l.lamps.push((Action::ColorFx(i), (color == i as usize).into())); }
                 l.lamps.push((Action::MasterCue, self.core.local.master_cue.into()));
                 l.lamps.push((Action::FxOn, (self.core.mix[FX_ON].v > 0.5 && blink).into()));
                 let ch = pick(self.core.mix[FX_CH].v, 8.0);

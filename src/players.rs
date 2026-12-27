@@ -3,9 +3,15 @@
 //!
 //! This only ever listens. It writes nothing to the player and does not answer
 //! when one asks the computer to sign in as licensed software; it only says so.
-//! The meaning of the bytes is documented for the CDJ-2000NXS2 by Swiftb0y
-//! (CDJHidProtocol). Whether other players use the same layout is not known, so
-//! this is a trial, and the log gets what is needed to find out.
+//!
+//! Two layouts are known. Reports of 20 bytes: the first CDJ-2000, 900 and 850,
+//! worked out by Ilkka Tuohela and Sean M. Pappalardo for Mixxx; an XDJ-700 sends
+//! the same, unasked (seen on a real one, December 2026). Reports of 64 bytes: the
+//! CDJ-2000NXS2, documented by Swiftb0y (CDJHidProtocol).
+//!
+//! The player goes on sending MIDI meanwhile, which knows buttons that HID's older
+//! layout has no name for. So the wheel and the tempo slider are taken from here,
+//! the buttons from MIDI, and from here only if MIDI stays silent.
 use crate::control::{Action, Input};
 use crate::model::DECKS;
 use parking_lot::Mutex;
@@ -15,8 +21,10 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub struct Players { pub want: AtomicBool, pub text: Mutex<String> }
 
-/// Steps per turn of the CDJ-2000NXS2's wheel.
+/// Steps per turn of the wheel: the older layout (Mixxx), and the CDJ-2000NXS2.
+const OLD_STEPS: f64 = 6144.0;
 const STEPS: f64 = 9728.0;
+const OLD: usize = 20;
 const INPUT: u8 = 0x20;
 
 /// Buttons as (byte, bit).
@@ -33,38 +41,66 @@ fn button(byte: usize, bit: u8, d: usize, delete: bool) -> Option<Action> {
         _ => return None,
     })
 }
+/// The same for the older layout.
+fn old_button(byte: usize, bit: u8, d: usize) -> Option<Action> {
+    use Action::*;
+    Some(match (byte, bit) {
+        (0, 7) => Play(d), (0, 6) => Cue(d), (0, 5) => Search(d, 1), (0, 4) => Search(d, -1), (0, 2) => ToStart(d),
+        (1, 7) => LoopIn(d), (1, 6) => LoopOut(d), (1, 5) => ReloopExit(d),
+        (2, 7) => MemSet(d), (2, 6) => MemCall(d, 1), (2, 5) => MemCall(d, -1), (2, 4) => MemDelete(d),
+        (3, 6) => Back, (3, 5) => LoadSelected(d), (3, 4) => TempoRange(d), (3, 3) => KeyLock(d), (3, 2) => TempoReset(d),
+        (4, 4..=7) => BeatLoop(d, 2f32.powi(8 - bit as i32)), (5, 5..=7) => HotCue(d, 7 - bit as usize),
+        (7, 5) => JogTouch(d),
+        _ => return None,
+    })
+}
 /// Turns reports into what they mean.
 #[derive(Default)]
-pub struct Reader { last: Option<Vec<u8>>, /** What each held button started. */ held: Vec<((usize, u8), Action)>, /** Wheel steps of the last report. */ pub turned: f64 }
+pub struct Reader { last: Option<Vec<u8>>, /** What each held button started. */ held: Vec<((usize, u8), Action)>, /** Wheel steps of the last report. */ pub turned: f64, /** Whether it brought a new press. */ pub pressed: bool, /** The slider's place in it, if it moved. */ pub tempo: Option<f64> }
 impl Reader {
-    pub fn read(&mut self, r: &[u8], deck: usize, steps: f64) -> Vec<Input> {
+    /// Whether this report is of a layout we know.
+    pub fn knows(r: &[u8]) -> bool { r.len() == OLD || r.len() >= 0x1D && r[1] == INPUT }
+    /// Steps per turn, if nobody has measured them.
+    pub fn steps(r: &[u8]) -> f64 { if r.len() == OLD { OLD_STEPS } else { STEPS } }
+    /// `buttons`: whether the buttons count too. `flip`: whether the slider counts the other way.
+    pub fn read(&mut self, r: &[u8], deck: usize, steps: f64, buttons: bool, flip: bool) -> Vec<Input> {
         let mut out = vec![];
-        self.turned = 0.0;
-        if r.len() < 0x1D || r[1] != INPUT { return out; }
+        (self.turned, self.pressed, self.tempo) = (0.0, false, None);
+        if !Self::knows(r) { return out; }
+        let small = r.len() == OLD;
         // Units with several decks count them from 1.
-        let d = match (r[0] >> 4) as usize { 0 => deck, n => n - 1 };
+        let d = if small { deck } else { match (r[0] >> 4) as usize { 0 => deck, n => n - 1 } };
         if d >= DECKS { return out; }
-        let Some(old) = self.last.replace(r.to_vec()).filter(|o| o.len() == r.len() && o[0] == r[0]) else { return out };
-        for byte in [2, 3, 4, 5, 8, 9, 13, 14, 15] {
+        let Some(old) = self.last.replace(r.to_vec()).filter(|o| o.len() == r.len() && (small || o[0] == r[0])) else { return out };
+        for &byte in if small { &[0usize, 1, 2, 3, 4, 5, 7][..] } else { &[2, 3, 4, 5, 8, 9, 13, 14, 15][..] } {
             for bit in 0..8u8 {
                 let (was, is) = (old[byte] >> bit & 1, r[byte] >> bit & 1);
                 if was == is { continue; }
                 if is == 1 {
-                    if let Some(a) = button(byte, bit, d, r[6] & 4 != 0) { self.held.push(((byte, bit), a)); out.push(Input::Act(a, 1.0)); }
+                    let Some(a) = (if small { old_button(byte, bit, d) } else { button(byte, bit, d, r[6] & 4 != 0) }) else { continue };
+                    let touch = matches!(a, Action::JogTouch(_));
+                    self.pressed |= !touch;
+                    if touch || buttons { self.held.push(((byte, bit), a)); out.push(Input::Act(a, 1.0)); }
                 } else if let Some(i) = self.held.iter().position(|h| h.0 == (byte, bit)) { out.push(Input::Act(self.held.swap_remove(i).1, 0.0)); }
             }
         }
         let word = |r: &[u8], i: usize| u16::from_le_bytes([r[i], r[i + 1]]);
         // Positions without an end: only the way since the last report counts.
         let way = |i: usize| word(r, i).wrapping_sub(word(&old, i)) as i16 as f64;
-        let turn = way(0x17);
-        if turn != 0.0 && turn.abs() < STEPS / 2.0 { self.turned = turn; out.push(Input::Act(Action::JogScratch(d), turn * 720.0 / steps)); }
-        let browse = way(0x13);
+        let (browse_at, tempo_at, wheel_at, needle_at) = if small { (10, 12, 14, 18) } else { (0x13, 0x15, 0x17, 0x1B) };
+        let turn = way(wheel_at);
+        if turn != 0.0 && turn.abs() < 2048.0 { self.turned = turn; out.push(Input::Act(Action::JogScratch(d), turn * 720.0 / steps)); }
+        let tempo = word(r, tempo_at) as i16;
+        if tempo != word(&old, tempo_at) as i16 && tempo.unsigned_abs() <= 1000 {
+            let t = tempo as f64 / 1000.0;
+            self.tempo = Some(t);
+            out.push(Input::Hw(Action::Tempo(d), if flip { -t } else { t }));
+        }
+        if !buttons { return out; }
+        let browse = way(browse_at);
         if browse != 0.0 && browse.abs() < 64.0 { out.push(Input::Act(Action::Browse, browse)); }
-        let tempo = word(r, 0x15);
-        if tempo != word(&old, 0x15) && (tempo as i16).unsigned_abs() <= 1000 { out.push(Input::Hw(Action::Tempo(d), tempo as i16 as f64 / 1000.0)); }
-        // The needle strip, while touched.
-        if r[4] & 1 == 1 && (old[4] & 1 == 0 || word(r, 0x1B) != word(&old, 0x1B)) && word(r, 0x1B) < 600 { out.push(Input::Act(Action::Needle(d), (word(r, 0x1B) as f64 / 599.0).max(0.004))); }
+        // The needle strip, while touched. The older layout has no place we know for the touch.
+        if !small && r[4] & 1 == 1 && (old[4] & 1 == 0 || word(r, needle_at) != word(&old, needle_at)) && word(r, needle_at) < 600 { out.push(Input::Act(Action::Needle(d), (word(r, needle_at) as f64 / 599.0).max(0.004))); }
         out
     }
     /// Lets go of everything, when the player disappears.
@@ -79,21 +115,23 @@ impl Watch {
         let mut out = vec![];
         let hex = |r: &[u8]| r.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
         if r.len() < 2 { return out; }
-        let kind = (r[1], r.len());
+        // Small reports have no type; there that byte holds buttons.
+        let r1 = if r.len() < 60 { 0 } else { r[1] };
+        let kind = (r1, r.len());
         match self.seen.iter_mut().find(|s| s.0 == kind) {
             None => {
-                if self.seen.len() < 24 { self.seen.push((kind, r.to_vec())); out.push(format!("first report of type {:02X}, {} bytes: {}", r[1], r.len(), hex(&r[..r.len().min(64)]))); }
+                if self.seen.len() < 24 { self.seen.push((kind, r.to_vec())); out.push(format!("first report of type {:02X}, {} bytes: {}", r1, r.len(), hex(&r[..r.len().min(64)]))); }
             }
             Some((_, old)) => {
                 let mut few = vec![];
                 for i in (0..r.len()).filter(|i| r[*i] != old[*i]) {
-                    let n = self.counts.entry((r[1], i)).or_insert(0);
+                    let n = self.counts.entry((r1, i)).or_insert(0);
                     *n += 1;
                     if *n <= 6 { few.push(format!("{i:02X}: {:02X}>{:02X}", old[i], r[i])); }
-                    else { let b = self.busy.entry((r[1], i)).or_insert((0, 255, 0, 0)); *b = (b.0 + 1, b.1.min(r[i]), b.2.max(r[i]), r[i]); }
+                    else { let b = self.busy.entry((r1, i)).or_insert((0, 255, 0, 0)); *b = (b.0 + 1, b.1.min(r[i]), b.2.max(r[i]), r[i]); }
                 }
                 old.copy_from_slice(r);
-                if !few.is_empty() { out.push(format!("type {:02X}, byte {}", r[1], few.join(", "))); }
+                if !few.is_empty() { out.push(format!("type {:02X}, byte {}", r1, few.join(", "))); }
             }
         }
         if self.told.map_or(true, |t| now.duration_since(t) > Duration::from_secs(2)) {
@@ -107,6 +145,13 @@ impl Watch {
     }
 }
 
+/// The model alone: HID calls it "XDJ-700 HID", MIDI "2- XDJ-700 MIDI".
+#[cfg_attr(not(windows), allow(dead_code))]
+fn model(name: &str) -> String {
+    let n = name.trim().to_uppercase();
+    let n = match n.split_once("- ") { Some((i, rest)) if i.bytes().all(|b| b.is_ascii_digit()) => rest.to_string(), _ => n };
+    n.trim_start_matches("PIONEER DJ ").trim_start_matches("PIONEER ").trim_end_matches(" HID").trim_end_matches(" MIDI").to_string()
+}
 /// Single players only: the all-in-ones say everything over MIDI.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn ours(product: &str) -> bool { let p = product.to_uppercase(); p.contains("CDJ") || ["XDJ-700", "XDJ-1000"].iter().any(|n| p.contains(n)) }
@@ -141,6 +186,8 @@ pub fn start(p: std::sync::Arc<Players>, midi: crate::midi::MidiShared, send: cr
             say(format!("{names}: found, silent so far"));
             let (mut known, mut other, mut asks) = (0u64, 0u64, false);
             let mut look = Instant::now();
+            // Presses that MIDI did not tell about, and the slider's direction, learned from MIDI.
+            let (mut quiet, said, mut flip) = (0, midi.lock().said.count, None);
             'listen: while p.want.load(Relaxed) {
                 let mut idle = true;
                 for (name, dev, reader, watch) in &mut open {
@@ -150,12 +197,25 @@ pub fn start(p: std::sync::Arc<Players>, midi: crate::midi::MidiShared, send: cr
                     idle = false;
                     let r = &b[..n];
                     for l in watch.see(r, Instant::now()) { crate::log::note(format!("HID {l}")); }
-                    // The first step of the sign-in comes from the player.
-                    match r.get(1) { Some(&INPUT) => { known += 1; if known == 1 { midi.lock().hid = true; } } Some(0x11) => { asks = true; other += 1; } _ => other += 1 }
-                    let steps = midi.lock().turns.get(name.as_str()).copied().unwrap_or(STEPS);
-                    let deck = midi.lock().decks.iter().find(|x| x.0.contains(name.as_str())).map_or(0, |x| *x.1);
-                    let deck = if deck < DECKS { deck } else { 0 };
-                    let acts = reader.read(r, deck, steps);
+                    if Reader::knows(r) {
+                        known += 1;
+                        if known == 1 {
+                            let mut m = midi.lock();
+                            m.hid = true;
+                            // Whatever the wheel last said over MIDI is over.
+                            for d in 0..DECKS { for a in [Action::TopSpeed(d), Action::RingSpeed(d)] { let _ = send.send(Input::Act(a, 0.0)); } }
+                        }
+                    } else { other += 1; asks |= r.get(1) == Some(&0x11); }
+                    let (deck, steps, heard, slider) = {
+                        let m = midi.lock();
+                        let me = model(name);
+                        (m.decks.iter().find(|x| model(x.0) == me).map_or(0, |x| *x.1), m.turns.get(name.as_str()).copied().unwrap_or(Reader::steps(r)), m.said.count != said, m.said.tempo)
+                    };
+                    let acts = reader.read(r, if deck < DECKS { deck } else { 0 }, steps, quiet >= 2 && !heard, flip == Some(true));
+                    if reader.pressed && !heard { quiet += 1; }
+                    if let (None, Some(t), Some((v, at))) = (flip, reader.tempo, slider) {
+                        if t.abs() > 0.2 && v.abs() > 0.2 && at.elapsed() < Duration::from_millis(100) { flip = Some(t * v < 0.0); crate::log::note(format!("HID player: slider {t:.3}, MIDI says {v:.3}")); }
+                    }
                     // While the wheel is being measured it moves nothing.
                     if let Some(c) = &mut midi.lock().counting {
                         if reader.turned != 0.0 { if c.0.is_empty() { c.0 = name.clone(); } if c.0 == *name { c.1 += reader.turned; } }
@@ -166,8 +226,8 @@ pub fn start(p: std::sync::Arc<Players>, midi: crate::midi::MidiShared, send: cr
                 if idle { std::thread::sleep(Duration::from_millis(1)); }
                 if look.elapsed() > Duration::from_millis(500) {
                     look = Instant::now();
-                    if known > 0 { say(format!("{names}: working, its controls are understood")); }
-                    else if asks { say(format!("{names}: wants the computer to sign in as licensed software first. SpectreDeck doesn't do that, please use USB MIDI")); }
+                    if known > 0 { say(format!("{names}: working. Wheel and tempo slider run over HID")); }
+                    else if asks { say(format!("{names}: wants the computer to sign in as licensed software first. SpectreDeck doesn't do that, please use USB MIDI alone")); }
                     else if other > 0 { say(format!("{names}: sends something we don't know yet. Please use every control once and send us the report")); }
                 }
             }
@@ -187,25 +247,25 @@ mod tests {
         let mut p = Reader::default();
         let mut r = blank();
         r[2] = 0x80;
-        assert!(p.read(&r, 2, STEPS).is_empty(), "what is held at the start is no press");
+        assert!(p.read(&r, 2, STEPS, true, false).is_empty(), "what is held at the start is no press");
         r[2] = 0;
-        assert!(p.read(&r, 2, STEPS).is_empty());
+        assert!(p.read(&r, 2, STEPS, true, false).is_empty());
         r[2] = 0x80;
-        assert_eq!(acts(p.read(&r, 2, STEPS)), [(Action::Play(2), 1.0)]);
+        assert_eq!(acts(p.read(&r, 2, STEPS, true, false)), [(Action::Play(2), 1.0)]);
         r[2] = 0; r[15] = 0x20;
-        assert_eq!(acts(p.read(&r, 2, STEPS)), [(Action::Play(2), 0.0), (Action::HotCue(2, 2), 1.0)]);
+        assert_eq!(acts(p.read(&r, 2, STEPS, true, false)), [(Action::Play(2), 0.0), (Action::HotCue(2, 2), 1.0)]);
         // DELETE pressed meanwhile: letting go still ends what was started.
         r[15] = 0; r[6] = 4;
-        assert_eq!(acts(p.read(&r, 2, STEPS)), [(Action::HotCue(2, 2), 0.0)]);
+        assert_eq!(acts(p.read(&r, 2, STEPS, true, false)), [(Action::HotCue(2, 2), 0.0)]);
         r[15] = 0x80;
-        assert_eq!(acts(p.read(&r, 2, STEPS)), [(Action::ClearHotCue(2, 0), 1.0)]);
+        assert_eq!(acts(p.read(&r, 2, STEPS, true, false)), [(Action::ClearHotCue(2, 0), 1.0)]);
         assert_eq!(acts(p.release()), [(Action::ClearHotCue(2, 0), 0.0)]);
     }
     #[test]
     fn the_wheel_counts_past_its_end() {
         let mut p = Reader::default();
         let mut r = blank();
-        let mut at = |r: &mut Vec<u8>, i: usize, v: u16| { r[i..i + 2].copy_from_slice(&v.to_le_bytes()); acts(p.read(r, 0, STEPS)) };
+        let mut at = |r: &mut Vec<u8>, i: usize, v: u16| { r[i..i + 2].copy_from_slice(&v.to_le_bytes()); acts(p.read(r, 0, STEPS, true, false)) };
         assert!(at(&mut r, 0x17, 65_500).is_empty());
         // A hundredth of a turn, over the end of the counter and back.
         let v = at(&mut r, 0x17, 61);
@@ -221,13 +281,48 @@ mod tests {
         let mut p = Reader::default();
         let mut r = blank();
         r[1] = 0x11;
-        assert!(p.read(&r, 0, STEPS).is_empty() && p.read(&[0, 0x20, 0x80], 0, STEPS).is_empty());
+        assert!(p.read(&r, 0, STEPS, true, false).is_empty() && p.read(&[0, 0x20, 0x80], 0, STEPS, true, false).is_empty());
         let mut r = blank();
         r[0] = 0x20;
-        p.read(&r, 0, STEPS);
+        p.read(&r, 0, STEPS, true, false);
         r[5] = 0x10;
-        assert_eq!(acts(p.read(&r, 0, STEPS)), [(Action::Sync(1), 1.0)]);
+        assert_eq!(acts(p.read(&r, 0, STEPS, true, false)), [(Action::Sync(1), 1.0)]);
         assert!(ours("XDJ-700") && ours("PIONEER CDJ-2000NXS2") && !ours("XDJ-XZ") && !ours("DDJ-FLX10") && !ours("XDJ-RX3"));
+    }
+    /// Reports of a real XDJ-700.
+    #[test]
+    fn an_xdj_700_is_understood() {
+        let mut p = Reader::default();
+        let mut r: Vec<u8> = vec![0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 2, 0, 0, 0, 0x50, 0x3F, 0, 0, 0, 0];
+        assert!(Reader::knows(&r) && Reader::steps(&r) == OLD_STEPS);
+        let mut see = |r: &[u8], buttons, flip| acts(p.read(r, 2, 720.0, buttons, flip));
+        assert!(see(&r, false, false).is_empty());
+        r[0] = 0x80;
+        assert!(see(&r, false, false).is_empty(), "MIDI tells the buttons");
+        r[0] = 0;
+        assert!(see(&r, true, false).is_empty());
+        r[0] = 0x40;
+        assert_eq!(see(&r, true, false), [(Action::Cue(2), 1.0)]);
+        r[0] = 0;
+        assert_eq!(see(&r, true, false), [(Action::Cue(2), 0.0)]);
+        // The wheel's edge forward, then a hand on top, then let go while it still runs.
+        (r[7], r[14]) = (0x40, 0x56);
+        assert_eq!(see(&r, false, false), [(Action::JogScratch(2), 6.0)]);
+        (r[7], r[14]) = (0xE0, 0x5C);
+        assert_eq!(see(&r, false, false), [(Action::JogTouch(2), 1.0), (Action::JogScratch(2), 6.0)]);
+        r[7] = 0x80;
+        assert_eq!(see(&r, false, false), [(Action::JogTouch(2), 0.0)]);
+        (r[14], r[15]) = (0x50, 0x3E);
+        assert_eq!(see(&r, false, false), [(Action::JogScratch(2), -268.0)]);
+        // Slider: a tenth of its way, and back past the middle.
+        r[12] = 100;
+        assert_eq!(see(&r, false, false), [(Action::Tempo(2), 0.1)]);
+        (r[12], r[13]) = (0x18, 0xFC);
+        assert_eq!(see(&r, false, true), [(Action::Tempo(2), 1.0)]);
+        // The speed of the wheel and what we have no name for.
+        (r[16], r[17], r[6]) = (0x68, 1, 0);
+        assert!(see(&r, false, false).is_empty());
+        for (a, b) in [("XDJ-700 HID", "2- XDJ-700 MIDI"), ("PIONEER CDJ-2000", "CDJ-2000 MIDI")] { assert_eq!(model(a), model(b)); }
     }
     #[test]
     fn the_log_stays_short() {

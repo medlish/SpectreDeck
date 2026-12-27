@@ -69,6 +69,9 @@ pub enum Action {
     Preview, PreviewSkip,
     /// A control that was switched off.
     Nothing,
+    /// The DDJ-FLX10's Color FX buttons: they remember by themselves whether they are
+    /// on, and tell every change, also one that our lights made.
+    ColorState(u8),
 }
 
 #[derive(Clone)]
@@ -120,8 +123,6 @@ pub enum Out {
 #[derive(Clone, Copy, Default)]
 struct Jog { /** The wheel's own speed (1 = a record at 33 rpm) as of `ticked`. */ speed: f64, ticked: f64, /** Let go while spinning: it runs on until the wheel has slowed down. */ spin: bool, touched: bool, target: f64, bend: f64, dirty: bool, sent: f64, /** Speeds told by a player, top and ring, and when each was last heard. */ told: [(f64, f64); 2], /** SEARCH is held: direction. */ search: i8 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Kind { Unknown, Button, Switch }
 
 /// Over how long the wheel's speed is measured, in seconds.
 const SPEED_TAU: f64 = 0.030;
@@ -157,9 +158,6 @@ pub struct Core {
     started: Option<(usize, f64)>,
     /// Color FX buttons: when each last said "on", and whether they say "off" on
     /// release (as buttons do) or on the next press (as switches do).
-    color_on: [f64; 6],
-    color_seen: [f64; 6],
-    color_kind: Kind,
     /// When the unit last reported its effect switch.
     fx_state: f64,
     /// How far ahead local presses take effect. One audio block: starts are then
@@ -222,7 +220,7 @@ impl Core {
         let mut mix = [Reg { v: 0.5, ver: 0, peer: 0 }; MIX_COUNT];
         for (i, m) in mix.iter_mut().enumerate() { m.v = mix_default(i); }
         Self {
-            peer, connected: false, ring: 1.0, gate: true, mem_lock: true, auto_loop: 4.0, taps: [(-9.0, 0); DECKS], started: None, fx_state: -1.0, color_on: [f64::NEG_INFINITY; 6], color_seen: [f64::NEG_INFINITY; 6], color_kind: Kind::Unknown, lead: 0.003, decks: Default::default(), tracks: Default::default(), mix,
+            peer, connected: false, ring: 1.0, gate: true, mem_lock: true, auto_loop: 4.0, taps: [(-9.0, 0); DECKS], started: None, fx_state: -1.0, lead: 0.003, decks: Default::default(), tracks: Default::default(), mix,
             local: Local::default(), seen: Default::default(), front: [0, 1], miss: None, still: HashMap::new(), lock: [None; DECKS], held_at: f64::NEG_INFINITY, ticked: f64::NEG_INFINITY, by_hand: [false; DECKS], hot: HashMap::new(), mem: HashMap::new(), last_loop: [None; DECKS], cache: vec![], lamport: 0, jog: Default::default(),
             cue_held: [false; DECKS], hot_held: [None; DECKS], loop_in: [None; DECKS], begun: [false; DECKS], pick: HashMap::new(), out: vec![],
         }
@@ -653,24 +651,6 @@ impl Core {
         s.pos = g.time_of(new + diff);
     }
 
-    /// Whether a message from a Color FX button is a press. The DDJ-FLX10 seems to
-    /// send "on" and "off" in turn, one with each press, although its list describes
-    /// ordinary buttons. The time between the two tells which it is: nobody presses
-    /// twice within an eighth of a second, and hardly anyone holds a button for one.
-    fn color_press(&mut self, k: usize, down: bool, now: f64) -> bool {
-        if k >= 6 { return false; }
-        // Several at once: the unit reports its state when it is connected, or the
-        // button that another press has just released.
-        let burst = (0..6).any(|o| o != k && (0.0..0.05).contains(&(now - self.color_seen[o])));
-        self.color_seen[k] = now;
-        if down { self.color_on[k] = now; return true; }
-        if burst { return false; }
-        let held = now - std::mem::replace(&mut self.color_on[k], f64::NEG_INFINITY);
-        // Never pressed: it can only mean "off".
-        if !held.is_finite() { return self.color_kind != Kind::Button && pick(self.mix[CFX].v, 8.0) == k; }
-        if held < 0.13 { self.color_kind = Kind::Button; } else if held > 1.0 && self.color_kind == Kind::Unknown { self.color_kind = Kind::Switch; }
-        match self.color_kind { Kind::Button => false, Kind::Switch => true, Kind::Unknown => held > 0.25 }
-    }
     fn act(&mut self, a: Action, v: f64, now: f64) {
         let down = v > 0.0;
         match a {
@@ -700,7 +680,13 @@ impl Core {
                 self.unpick(Action::Tempo(d));
                 return self.commit(d, s, true, now);
             }
-            Action::ColorFx(k) => { if self.color_press(k as usize, down, now) { let k = k as usize; let is = pick(self.mix[CFX].v, 8.0); self.put(CFX, if is == k { fx::NONE } else { k } as f32 / 8.0); } return; }
+            Action::ColorFx(k) => { if down && k < 6 { let is = pick(self.mix[CFX].v, 8.0); self.put(CFX, if is == k as usize { fx::NONE } else { k as usize } as f32 / 8.0); } return; }
+            Action::ColorState(k) => {
+                let is = pick(self.mix[CFX].v, 8.0);
+                if down && k < 6 && is != k as usize { self.put(CFX, k as f32 / 8.0); }
+                if !down && is == k as usize { self.put(CFX, fx::NONE as f32 / 8.0); }
+                return;
+            }
             Action::FxType(k) => { if down { self.put(FX_TYPE, (k as usize).min(fx::NAMES.len() - 1) as f32 / 16.0); } return; }
             Action::FxNext(n) => { if down { let k = pick(self.mix[FX_TYPE].v, 16.0) as i32 + n as i32; self.put(FX_TYPE, k.rem_euclid(fx::NAMES.len() as i32) as f32 / 16.0); } return; }
             Action::FxCh(c) => { if down { self.put(FX_CH, c.min(7) as f32 / 8.0); } return; }

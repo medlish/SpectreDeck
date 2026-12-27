@@ -135,7 +135,7 @@ The XDJ-700 can play one deck. The mix still comes from another controller or fr
 
 Turn the selector to browse, press it to load. The player's screen shows nothing from SpectreDeck in this mode, and its buttons stay unlit, because it takes no messages from the computer. Its tempo slider only knows 128 steps, so use SYNC or the jog wheel for the last bit.
 
-The jog wheel feels coarser than on a DDJ, because in this mode the player only reports its speed in small steps. Pioneer's players also have a finer HID connection. **Try the finer HID connection** in the same place listens to it. This is a trial: how the XDJ-700 uses it isn't publicly documented. SpectreDeck sends nothing to the player and doesn't sign in as licensed software, so if the player asks for that, stay with USB MIDI. The line below the switch says what it found. For beatmatching, SYNC or small nudges on the wheel work well.
+The jog wheel feels coarser than on a DDJ, because in this mode the player only reports its speed in small steps. **Finer wheel and tempo slider (HID)**, in the same place, fixes both: the player also reports the exact wheel position and 2000 tempo steps. Leave the player in USB MIDI, the buttons still use that. SpectreDeck only listens and sends nothing to the player. If scratching moves too far or not far enough, use **Wheel size, Measure**. For beatmatching, SYNC or small nudges on the wheel work well.
 
 ## Reporting a problem
 
