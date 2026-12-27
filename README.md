@@ -15,20 +15,25 @@ New here? The [guide](GUIDE.md) covers setting up, opening and joining a session
 
 ## Supported controllers
 
-| Model | State | Where its codes come from |
-| --- | --- | --- |
-| DDJ-FLX10 | Tested on a real unit, including jog displays, pad colours and headphones | Pioneer DJ's MIDI list |
-| DDJ-FLX6 | Played on a real unit with an early version (0.9.1), which had problems with noise and headphone cue. Needs a new test | Pioneer DJ's MIDI list |
-| DDJ-800, DDJ-400 | Built in, not yet tried on a real unit | Pioneer DJ's MIDI lists |
-| DDJ-FLX4 | Built in, not yet tried on a real unit | The Mixxx project |
-| XDJ-RX3, XDJ-XZ | Main controls only, not yet tried on a real unit | Pioneer DJ's MIDI lists |
-| XDJ-700 | New, not yet tried on a real unit. One deck without a mixer, see the [guide](GUIDE.md#using-an-xdj-700) | The message list in its manual |
-| XDJ-1000, CDJ models | Use the XDJ-700's codes, which is a guess for them | |
-| Other DDJ models, such as DDJ-1000 and DDJ-200 | Use the general DDJ layout. Some buttons may do nothing or something else | |
-| Other all-in-ones, such as OPUS-QUAD and OMNIS-DUO | Use the general XDJ layout, which is a guess for them | |
-| Any other MIDI controller | Assign the controls under Preferences, Controller, or take over your mapping from rekordbox there | |
+**The short version:** install rekordbox 6 or 7 on the same PC, even if you never open it. It brings Pioneer DJ's own list of codes for every controller it supports, and SpectreDeck reads the list of yours. Without rekordbox our built-in codes are used, which cover the main controls.
 
-Separate DJM mixers are not supported. The two DJs can use different models.
+| Model | State |
+| --- | --- |
+| DDJ-FLX10 | Tested on a real unit, including jog displays, pad colours and headphones |
+| DDJ-FLX6, FLX6-GT | Played on a real unit with an early version (0.9.1), which had problems with noise and headphone cue. Needs a new test |
+| DDJ-FLX4, FLX2, GRV6, REV5, 200, 400, 800, 1000 | Codes from the official list. Not yet tried on a real unit |
+| DDJ-SX, SX2, SR, SB, SB2, SZ, RX, RB, RR, RZ, RZX, ERGO, WeGO4 | The same. Before 0.12 their pads worked the wrong deck |
+| DDJ-SX3, SR2, SB3, SZ2, REV1, 1000SRT | Made for Serato, so rekordbox has no list. Main controls built in, from public sources. Not yet tried on a real unit |
+| XDJ-RX, RX2, RX3, RR, XZ, AZ, AERO, R1, OPUS-QUAD, OMNIS-DUO | Codes from the official list. They mix in hardware, so the other DJ's moves on the mixer can't be heard through yours: use the sound of the PC. Not yet tried on a real unit |
+| XDJ-700 | Not yet tried on a real unit. One deck without a mixer, see the [guide](GUIDE.md#using-an-xdj-700) |
+| XDJ-1000, CDJ models | Use the XDJ-700's codes, which is a guess for them |
+| DDJ-REV7 and other motorised platters | The platters don't work yet: they report a position instead of steps |
+| DJM mixers, DDJ-XP1, XP2 | Only the few controls in the official list. A DJM mixes in hardware, so its channel faders and EQ do nothing here |
+| Any other MIDI controller | Assign the controls under Preferences, Controller, or take over your mapping from rekordbox there |
+
+If scratching moves the track too far or not far enough, measure the wheel once: Preferences, Controller, **Wheel size**. The right number is known for the FLX10, FLX6, FLX4, 400, 200 and the SX and SB series, and assumed for the others.
+
+The two DJs can use different models.
 
 Have you tried one that isn't marked as tested, or do you want to help us add yours? Open an [issue](https://github.com/medlish/SpectreDeck/issues/new/choose) with the form "My controller". It takes about five minutes.
 
@@ -141,7 +146,7 @@ All traffic is encrypted end to end between the two computers (QUIC with TLS 1.3
 | `src/record.rs` | Recording |
 | `src/log.rs` | Log files |
 | `src/preview.rs` | Track preview in the headphones |
-| `src/rbmidi.rs` | Reads MIDI mappings made in rekordbox |
+| `src/rbmidi.rs` | Reads rekordbox's controller lists and the mappings you made there |
 | `src/partner.rs` | What the other DJ is doing, in words |
 | `src/app.rs` | The window |
 
@@ -172,6 +177,6 @@ Master Tempo uses the [Rubber Band Library](https://breakfastquay.com/rubberband
 
 The jog display messages were worked out by [Veezuhz](https://github.com/Veezuhz/Mixxx_FLX10_Controller_Mapping), [Loui1979](https://github.com/Loui1979/MIXXX-FLX10) and [cccgi](https://github.com/cccgi/RPi-DJ).
 
-Controller codes were cross-checked with the [Mixxx](https://mixxx.org) project. Typeface: Barlow Semi Condensed (SIL Open Font License, `assets/OFL.txt`).
+Controller codes were cross-checked with the [Mixxx](https://mixxx.org) project (DDJ-SB3, wheel sizes) and with the profiles of Recordbox by Adam Sardo (DDJ-REV1, SX3, SR2, SZ2, 1000SRT). The [CDJ HID protocol notes](https://github.com/Swiftb0y/CDJHidProtocol) by Swiftb0y describe the same display report on an older player. Typeface: Barlow Semi Condensed (SIL Open Font License, `assets/OFL.txt`).
 
 SpectreDeck is an independent project and not connected with AlphaTheta or Pioneer DJ. rekordbox, Pioneer DJ and the model names belong to their owners. ASIO is a trademark of Steinberg Media Technologies GmbH.

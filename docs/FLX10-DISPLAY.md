@@ -9,6 +9,7 @@ It builds on work by others, without which none of this would exist:
 - [Veezuhz, Mixxx_FLX10_Controller_Mapping](https://github.com/Veezuhz/Mixxx_FLX10_Controller_Mapping): captures of rekordbox, Serato and VirtualDJ, framing of the reports
 - [Loui1979, MIXXX-FLX10](https://github.com/Loui1979/MIXXX-FLX10): working displays in Serato's dialect
 - [cccgi, RPi-DJ](https://github.com/cccgi/RPi-DJ): names of rekordbox's reports, field positions, the `50 00` keep-alive
+- [Swiftb0y, CDJHidProtocol](https://github.com/Swiftb0y/CDJHidProtocol): the same `21` report on the CDJ-2000NXS2, documented years earlier, with the loop length table, tempo range, tempo and time fields. We found it only after our own tests. For those fields these notes merely confirm that the FLX10 uses the same layout; what we add is the start sequence, the second waveform's deck and what the FLX10 draws
 
 `S(…)` stands for the message `F0 00 40 05 00 00 04 01 00 … F7`. Byte numbers
 count from the deck byte: `p[0]` = `10` for deck 1, `p[1]` = `21`.

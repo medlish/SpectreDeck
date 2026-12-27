@@ -82,6 +82,10 @@ If it stays on the relay, try these in order:
 
 **Preview.** Click into a track's small waveform in the browser to listen from that point. It plays only in your own headphones; your partner and the master hear nothing. The button at its left plays from the start or stops. You can also put it on your controller: **Preferences, Controller, Assign a control**.
 
+**Controller codes from rekordbox.** rekordbox comes with the maker's list of codes for each controller it supports. If rekordbox 6 or 7 is installed, SpectreDeck reads the list of your model by itself, so more of your buttons and lights work. Nothing needs to be set, and rekordbox stays closed.
+
+**The wheel moves the track too far, or not far enough?** Under **Preferences, Controller, Wheel size** click **Measure**, turn one wheel 5 full turns by its edge, and click **Done, 5 turns**.
+
 **Your MIDI changes from rekordbox.** If you assigned buttons differently in rekordbox, SpectreDeck uses the same assignments for that controller. It only reads them. You can switch this off under **Preferences, Controller**.
 
 **One mixer, two sets of knobs.** When your partner moves a knob or fader, yours no longer matches it, because it cannot move by itself. When you move it, a sign in the middle of the screen shows which way to go. Turn it through the current value and it takes hold again. The sound never jumps.
@@ -131,7 +135,7 @@ The XDJ-700 can play one deck. The mix still comes from another controller or fr
 
 Turn the selector to browse, press it to load. The player's screen shows nothing from SpectreDeck in this mode, and its buttons stay unlit, because it takes no messages from the computer. Its tempo slider only knows 128 steps, so use SYNC or the jog wheel for the last bit.
 
-The jog wheel feels coarser than on a DDJ, because in this mode the player only reports its speed in small steps. Pioneer's players have a finer "advanced HID" mode, but it is locked with a key that only licensed software has, and the data it sends for this model isn't publicly documented, so SpectreDeck can't use it. For beatmatching, SYNC or small nudges on the wheel work well.
+The jog wheel feels coarser than on a DDJ, because in this mode the player only reports its speed in small steps. Pioneer's players also have a finer HID mode. SpectreDeck doesn't use it yet: how it works on this model isn't publicly documented, and nobody has tried it with SpectreDeck. For beatmatching, SYNC or small nudges on the wheel work well.
 
 ## Reporting a problem
 

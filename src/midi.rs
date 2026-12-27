@@ -16,17 +16,39 @@ pub enum Kind { Button, Knob, /** Two messages, `data` and `data + 32`. */ Fine,
 pub struct Bind { pub status: u8, pub data: u8, pub kind: Kind, pub action: Action }
 
 /// Everything SpectreDeck knows about a controller model.
-pub struct Profile { pub binds: Vec<Bind>, /** Wheel steps per turn of the jog wheel. */ pub steps: f64, pub xdj: bool, /** Pads take a colour number. */ pub colours: bool, /** Pad mode buttons and jog displays are lit by the computer, FLX10 style. */ pub flx10: bool, /** Taken from the maker's MIDI list for this very model. */ pub listed: bool }
+pub struct Profile { /** One deck, telling its wheel's speed. */ pub player: bool, /** Pads count as on the FLX and 400/800/1000 models, with the modes of `PAD_NAMES`. */ pads: bool, /** Lights by the official list; empty: by our own. */ lights: Arc<Vec<(Action, u8, u8)>>, pub binds: Vec<Bind>, /** Wheel steps per turn of the jog wheel. */ pub steps: f64, pub xdj: bool, /** Pads take a colour number. */ pub colours: bool, /** Pad mode buttons and jog displays are lit by the computer, FLX10 style. */ pub flx10: bool, /** Taken from the maker's MIDI list for this very model. */ pub listed: bool }
 
 /// Pioneer DJ and AlphaTheta gear speaks two dialects: DDJ controllers one,
 /// XDJ all-in-ones the other. A model is a dialect plus a few differences.
 pub fn profile(port: &str) -> Profile {
+    let mut p = built_in(port);
+    // The FLX10 is worked out on the real unit, the players from their manual.
+    if p.flx10 || p.player { return p; }
+    if let Some(l) = crate::rbmidi::factory(port) {
+        p.binds = crate::rbmidi::overlay(p.binds, &l);
+        p.lights = Arc::new(l.lights.clone());
+        p.listed = true;
+    }
+    p
+}
+/// Where a controller's codes come from, to show it.
+pub enum Codes { Own, Official, Guess }
+pub fn codes(port: &str) -> Codes {
+    let n = port.to_uppercase();
+    if n.contains("FLX10") || n.contains("XDJ-700") { Codes::Own } else if crate::rbmidi::factory(port).is_some() { Codes::Official } else { Codes::Guess }
+}
+fn built_in(port: &str) -> Profile {
     let n = port.to_uppercase();
     let has = |l: &[&str]| l.iter().any(|x| n.contains(x));
     // Single players. The XDJ-700's manual lists its messages; the others are its relatives.
-    if has(&["XDJ-700", "XDJ-1000", "CDJ"]) { return Profile { binds: player(), steps: 720.0, xdj: true, colours: false, flx10: false, listed: has(&["XDJ-700"]) }; }
-    if has(&["XDJ", "OPUS", "OMNIS", "CDJ"]) { return Profile { binds: xdj(), steps: 720.0, xdj: true, colours: has(&["XDJ-XZ"]), flx10: false, listed: has(&["XDJ-RX3", "XDJ-XZ"]) }; }
-    let mut v = ddj();
+    if has(&["XDJ-700", "XDJ-1000", "CDJ"]) { return Profile { player: true, pads: false, lights: Default::default(), binds: player(), steps: 720.0, xdj: true, colours: false, flx10: false, listed: has(&["XDJ-700"]) }; }
+    if has(&["XDJ", "OPUS", "OMNIS", "CDJ"]) { return Profile { player: false, pads: false, lights: Default::default(), binds: xdj(), steps: 720.0, xdj: true, colours: has(&["XDJ-XZ"]), flx10: false, listed: has(&["XDJ-RX3", "XDJ-XZ"]) }; }
+    // Mixers and pad boxes: only what the official list says, never a guess.
+    if has(&["DJM", "DDJ-XP", "PLX"]) { return Profile { player: false, pads: false, lights: Default::default(), binds: vec![], steps: 720.0, xdj: false, colours: false, flx10: false, listed: false }; }
+    // The older models and those made for Serato number the pads deck by deck.
+    let rev1 = has(&["DDJ-REV"]);
+    let old = has(&["DDJ-SX", "DDJ-SR", "DDJ-SB", "DDJ-SZ", "DDJ-RX", "DDJ-RZ", "DDJ-RB", "DDJ-RR", "1000SRT"]);
+    let mut v = ddj(old);
     use Action::*;
     let mut b = |d: usize, data, action| v.push(Bind { status: 0x90 + d as u8, data, kind: Kind::Button, action });
     let flx10 = has(&["FLX10"]);
@@ -39,15 +61,15 @@ pub fn profile(port: &str) -> Profile {
         b(d, 0x5C, Leader(d));
         if flx10 {
             b(d, 0x41, TempoReset(d));
-            // Some firmware states send notes of their own for half and double.
-            b(d, 0x12, LoopScale(d, 0.5)); b(d, 0x13, LoopScale(d, 2.0)); b(d, 0x4D, Reloop(d));
+            b(d, 0x4D, Reloop(d));
             b(d, 0x51, MemCall(d, -1)); b(d, 0x53, MemCall(d, 1)); b(d, 0x3D, MemSet(d)); b(d, 0x3E, MemDelete(d));
-        } else { b(d, 0x4D, LoopToggle(d)); }
+        } else { b(d, 0x4D, if has(&["FLX4"]) { LoopToggle(d) } else { ReloopExit(d) }); b(d, 0x50, Reloop(d)); }
+        // Some firmware states of the FLX10 send notes of their own for half and double, others always do.
+        b(d, 0x12, LoopScale(d, 0.5)); b(d, 0x13, LoopScale(d, 2.0));
         if !flx10 { b(d, 0x51, CallOrScale(d, -1)); b(d, 0x53, CallOrScale(d, 1)); }
-        if flx6 || has(&["DDJ-800", "DDJ-1000"]) { b(d, 0x3D, MemSet(d)); b(d, 0x3E, MemDelete(d)); }
-        if small { for (k, a) in [(0x3E, BeatJump(d, -16.0)), (0x3D, BeatJump(d, 16.0))] { b(d, k, a); } }
-        else {
-            b(d, 0x14, LoopToggle(d));
+        if !flx10 { b(d, 0x3D, MemSet(d)); b(d, 0x3E, MemDelete(d)); }
+        b(d, 0x14, LoopToggle(d));
+        if !small {
             b(d, 0x3C, Layer(d));
             if !flx6 { b(d, 0x5E, BeatJump(d, -4.0)); b(d, 0x5F, BeatJump(d, 4.0)); }
         }
@@ -62,6 +84,18 @@ pub fn profile(port: &str) -> Profile {
     } else {
         b(4, 0x63, FxNext(1)); b(4, 0x64, FxNext(-1));
     }
+    // The REV1's pads, from Pioneer DJ's list by way of the Recordbox project.
+    if has(&["DDJ-REV1"]) {
+        for d in 0..DECKS { for i in 0..8u8 {
+            let mut p = |k: u8, action| v.push(Bind { status: 0x97 + 2 * d as u8, data: k + i, kind: Kind::Button, action });
+            p(0x10, BeatLoop(d, 2f32.powi(i as i32 - 2)));
+            p(0x40, BeatJump(d, 2f32.powi(i as i32 / 2) * if i % 2 == 0 { -1.0 } else { 1.0 }));
+        } }
+    }
+    if has(&["DDJ-SX3"]) { for d in 0..DECKS { v.push(Bind { status: 0x90 + d as u8, data: 0x5D, kind: Kind::Button, action: Sync(d) }); } }
+    // Touching the wheel outside vinyl mode, and SHIFT + SYNC (the Mixxx project).
+    if has(&["DDJ-SB3"]) { for b in &mut v { b.action = match b.action { Quantize(_) => Nothing, Leader(d) => Quantize(d), a => a }; } }
+    let mut b = |d: usize, data, action| v.push(Bind { status: 0x90 + d as u8, data, kind: Kind::Button, action });
     if flx6 {
         for i in 0..4 { b(4, 0x1C + i, FxCh(i)); }
         for i in 0..3 { b(4, 0x70 + i, FxNext(1)); }
@@ -71,8 +105,8 @@ pub fn profile(port: &str) -> Profile {
     if flx10 { for b in &mut v { b.action = match b.action { LoopIn(d) => LoopInHalf(d), LoopOut(d) => LoopOutDouble(d), a => a }; } }
     // The FLX10's own headphone knob works on the unit itself as well.
     if flx10 { v.retain(|b| b.action != Phones); }
-    Profile { binds: v, // The FLX6's number was measured by jrasko/DDJ-FLX6-Mixxx-mapping.
-        steps: if flx10 { 5760.0 } else if flx6 { 7200.0 } else { 720.0 }, xdj: false, colours: flx10 || has(&["DDJ-1000", "DDJ-800"]), flx10, listed: flx10 || flx6 || has(&["DDJ-400", "DDJ-800"]) }
+    Profile { player: false, pads: !old && !rev1, lights: Default::default(), binds: v, // The FLX6's number was measured by jrasko/DDJ-FLX6-Mixxx-mapping, the SX's and the 200's by Mixxx.
+        steps: if flx10 { 5760.0 } else if flx6 { 7200.0 } else if has(&["DDJ-SX"]) { 2048.0 } else if has(&["DDJ-200"]) { 128.0 } else { 720.0 }, xdj: false, colours: flx10 || has(&["DDJ-1000", "DDJ-800"]), flx10, listed: flx10 || flx6 || has(&["DDJ-400", "DDJ-800"]) }
 }
 
 /// The deck whose own buttons or platter a DDJ message comes from. The controller
@@ -94,17 +128,20 @@ pub fn pad_action(mode: usize, page: usize, d: usize, i: usize) -> Option<Action
         0 => HotCue(d, page * 8 + i),
         // Pairs, back and forward. The first pair of page 1 is the fine jump.
         2 => { let n = [[FINE, 0.125, 0.25, 0.5], [1.0, 2.0, 4.0, 8.0], [16.0, 32.0, 64.0, 128.0]][page][i / 2]; BeatJump(d, if i % 2 == 0 { -n } else { n }) }
-        6 => BeatLoop(d, 2f32.powi((page * 8 + i) as i32 - 6)),
+        // Every DDJ but the FLX10 has one page of loops, from 1/4 to 32.
+        6 => { let first = if SHORT_LOOPS_FIRST.load(Relaxed) { page * 8 } else { [4, 0][page] }; BeatLoop(d, 2f32.powi((first + i) as i32 - 6)) }
         7 if page < 4 => match KEYS[page][i] { NO => return None, k => KeyShift(d, k) },
         7 => [KeySync(d), KeyStep(d, 1), KeyShift(d, 7), KeyShift(d, 12), KeyShift(d, 0), KeyStep(d, -1), KeyShift(d, -5), KeyShift(d, -12)][i],
         _ => return None,
     })
 }
+/// The FLX10 starts its loop pads at 1/64, as does the window without a controller.
+static SHORT_LOOPS_FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// The fine beat jump, in beats.
 pub const FINE: f32 = 1.0 / 32.0;
 
 /// What DDJ controllers have in common.
-fn ddj() -> Vec<Bind> {
+fn ddj(old: bool) -> Vec<Bind> {
     use Action::*;
     use Kind::*;
     let mut v = vec![];
@@ -112,15 +149,15 @@ fn ddj() -> Vec<Bind> {
     for d in 0..DECKS {
         let n = d as u8;
         for (k, a) in [(0x0B, Play(d)), (0x0C, Cue(d)), (0x48, ToStart(d)), (0x58, Sync(d)), (0x10, LoopIn(d)), (0x11, LoopOut(d)), (0x54, Pfl(d)), (0x36, JogTouch(d)), (0x67, JogTouch(d))] { b(0x90 + n, k, Button, a); }
-        for (k, a) in [(0x22, JogScratch(d)), (0x23, JogBend(d)), (0x21, JogBend(d)), (0x29, JogSearch(d))] { b(0xB0 + n, k, Wheel, a); }
+        for (k, a) in [(0x22, JogScratch(d)), (0x23, JogBend(d)), (0x21, JogBend(d)), (0x29, JogSearch(d)), (0x1F, JogSearch(d))] { b(0xB0 + n, k, Wheel, a); }
         b(0xB0 + n, 0x00, Fine, Tempo(d));
         for (k, p) in [(0x04, Param::Gain), (0x07, Param::High), (0x0B, Param::Mid), (0x0F, Param::Low), (0x13, Param::Fader)] { b(0xB0 + n, k, Fine, Mix(mix_id(d, p))); }
         b(0xB6, 0x17 + n, Fine, Mix(mix_id(d, Param::Filter)));
         b(0x96, 0x46 + n, Button, LoadSelected(d));
-        let pad = 0x97 + 2 * n;
+        let (pad, shift, off) = if old { (0x97 + n, 0x97 + n, 8) } else { (0x97 + 2 * n, 0x98 + 2 * n, 0) };
         for i in 0..8u8 {
             b(pad, i, Button, HotCue(d, i as usize));
-            b(pad + 1, i, Button, ClearHotCue(d, i as usize));
+            b(shift, i + off, Button, ClearHotCue(d, i as usize));
         }
     }
     b(0xB6, 0x1F, Fine, Mix(XFADER));
@@ -278,8 +315,8 @@ fn light(a: Action, p: &Look) -> Option<(u8, u8)> {
 }
 
 /// How a connected controller is lit.
-#[derive(Clone, Copy, PartialEq)]
-struct Look { xdj: bool, colours: bool, flx10: bool }
+#[derive(Clone, PartialEq)]
+struct Look { /** Channels from one deck's pads to the next. */ step: u8, xdj: bool, colours: bool, flx10: bool, pads: bool, lights: Arc<Vec<(Action, u8, u8)>> }
 
 /// Pad modes, in the order of the pads' own numbers (16 for each mode).
 pub const PAD_NAMES: [&str; 8] = ["HOT CUE", "PAD FX 1", "BEAT JUMP", "SAMPLER", "KEYBOARD", "PAD FX 2", "BEAT LOOP", "KEY SHIFT"];
@@ -317,6 +354,18 @@ impl Painter {
             // The FLX10 shows the pads of the mode whose button the computer has lit.
             for d in 0..DECKS { for (i, m) in PAD_MODES.into_iter().enumerate() { self.put(&mut out, 0x90 + d as u8, m, if modes[d].0 == i as u8 { 0x7F } else { 0 }); } }
         }
+        if !look.pads && !look.lights.is_empty() {
+            for (a, s, k) in look.lights.iter() {
+                let g = match a {
+                    Action::HotCue(d, i) => if test { Glow::Rgb(TEST[i % 8]) } else { p.pads[*d].glow(Some(*a)) },
+                    Action::BeatLoop(d, _) | Action::BeatJump(d, _) | Action::KeyShift(d, _) => p.pads[*d].glow(Some(*a)),
+                    _ => match p.lamps.iter().find(|l| l.0 == *a) { Some(l) => l.1, None => continue },
+                };
+                let v = match g { Glow::Off => 0, Glow::Rgb(c) if look.colours => pad_number(c), _ => 0x7F };
+                self.put(&mut out, *s, *k, v);
+            }
+            return out;
+        }
         for (a, g) in &p.lamps {
             let Some((s, k)) = light(*a, look) else { continue };
             let v = match g { Glow::Off => 0, Glow::Rgb(c) if look.colours => pad_number(*c), _ => 0x7F };
@@ -328,6 +377,12 @@ impl Painter {
                 let g = if test { Glow::Rgb(TEST[i]) } else { s.glow(if look.xdj { Some(Action::HotCue(d, i)) } else { pad_action(mode, page, d, i) }) };
                 let v = match g { Glow::Off => 0, Glow::Rgb(c) if look.colours => pad_number(c), _ => 0x7F };
                 if look.xdj { self.put(&mut out, 0x95 + d as u8, i as u8, v); continue; }
+                if !look.pads {
+                    // No list and pads we know only as hot cues.
+                    let v = match s.glow(Some(Action::HotCue(d, i))) { Glow::Off => 0, _ => 0x7F };
+                    self.put(&mut out, 0x97 + d as u8 * look.step, i as u8, v);
+                    continue;
+                }
                 // Both halves of the mode's pads and the same with SHIFT: whichever the unit shows.
                 for shift in 0..2 { for half in [0, 8] { self.put(&mut out, 0x97 + 2 * d as u8 + shift, (mode * 16 + half + i) as u8, v); } }
             }
@@ -427,6 +482,10 @@ pub struct Shared {
     /// What rekordbox's own files say, per port, with the time of the file.
     pub rb: Vec<(String, std::time::SystemTime, crate::rbmidi::Import)>,
     pub rb_on: bool,
+    /// Measured wheel steps per turn, per port.
+    pub turns: HashMap<String, f64>,
+    /// Measuring now: which port, and the steps so far. The wheels move no deck meanwhile.
+    pub counting: Option<(String, f64)>,
     pub last: String,
     /// The last messages from the controller, newest last, and what we lit.
     pub log: std::collections::VecDeque<String>,
@@ -449,11 +508,11 @@ pub struct Shared {
 }
 pub type MidiShared = Arc<Mutex<Shared>>;
 
-fn parser(port: &str, custom: &[Bind]) -> Parser {
+fn parser(port: &str, custom: &[Bind], steps: Option<f64>) -> Parser {
     // Something other than DJ gear, but set up in rekordbox: only what you chose there.
-    if !["DDJ", "XDJ", "CDJ", "OPUS", "OMNIS"].iter().any(|w| port.to_uppercase().contains(w)) && crate::rbmidi::stamp(port).is_some() { return Parser::new(custom, 720.0); }
+    if !["DDJ", "XDJ", "CDJ", "OPUS", "OMNIS"].iter().any(|w| port.to_uppercase().contains(w)) && crate::rbmidi::stamp(port).is_some() { return Parser::new(custom, steps.unwrap_or(720.0)); }
     let p = profile(port);
-    Parser::new(&merged(p.binds, custom), p.steps)
+    Parser::new(&merged(p.binds, custom), steps.unwrap_or(p.steps))
 }
 /// Writes each control into the log the first times it is used, with what it
 /// does here. Controls that do nothing yet get more lines: from those, a new
@@ -516,25 +575,27 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                     mi.ignore(midir::Ignore::All);
                     let (sh, tx) = (shared.clone(), send.clone());
                     let port_name = name.clone();
-                    let (flx10, ddj) = { let p = profile(&name); (p.flx10, !p.xdj) };
+                    let (flx10, ddj, pads) = { let p = profile(&name); (p.flx10, !p.xdj, p.pads) };
                     let mut held: HashMap<(u8, u8), Action> = HashMap::new();
-                    let (mut mine, mut seen) = { let s = sh.lock(); (s.own(&port_name), s.changed) };
-                    let mut prs = parser(&port_name, &mine);
+                    let (mut mine, mut seen, turn) = { let s = sh.lock(); (s.own(&port_name), s.changed, s.turns.get(&port_name).copied()) };
+                    let mut prs = parser(&port_name, &mine, turn);
+                    let wheels: Vec<(u8, u8)> = profile(&name).binds.iter().filter(|b| b.kind == Kind::Wheel).map(|b| (b.status, b.data)).collect();
                     let mut diary = Diary::default();
                     let cb = move |_: u64, m: &[u8], _: &mut ()| {
                         let (mut pressed, mut handled) = (None, false);
                         let mut s = sh.lock();
-                        if s.changed != seen { seen = s.changed; mine = s.own(&port_name); prs = parser(&port_name, &mine); }
+                        if s.changed != seen { seen = s.changed; mine = s.own(&port_name); let t = s.turns.get(&port_name).copied(); prs = parser(&port_name, &mine, t); }
+                        if let (Some(c), &[st, k, v, ..]) = (&mut s.counting, m) { if wheels.contains(&(st, k)) { if c.0.is_empty() { c.0 = port_name.clone(); } if c.0 == port_name { c.1 += v as f64 - 64.0; } return; } }
                         if let &[st, k, v, ..] = m {
                             // Pad mode, page and deck buttons change what the pads show.
                             if ddj && (0x90..=0x93).contains(&st) && v > 0 {
                                 let d = (st & 3) as usize;
-                                if let Some(i) = PAD_MODES.iter().position(|x| *x == k) { s.modes[d] = i as u8; s.relight = true; }
+                                if let Some(i) = PAD_MODES.iter().position(|x| *x == k).filter(|_| pads) { s.modes[d] = i as u8; s.relight = true; }
                                 if flx10 && (0x24..=0x33).contains(&k) { s.paged = true; let p = s.pad_mode(d).1 as i32; s.set_page(d, if k >= 0x2C { p + 1 } else { p - 1 }); }
                                 if k == 0x3C || k == 0x72 { s.relight = true; }
                             }
                             let own = mine.iter().any(|c| c.status == st && c.data == k);
-                            if ddj && (0x97..=0x9E).contains(&st) && k < 0x80 && s.learn.is_none() && !own {
+                            if pads && (0x97..=0x9E).contains(&st) && k < 0x80 && s.learn.is_none() && !own {
                                 let d = ((st - 0x97) / 2) as usize;
                                 // On the FLX10 the mode may have been chosen on screen: the pads do what they show.
                                 if !flx10 { s.modes[d] = k >> 4; }
@@ -595,13 +656,15 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                                 if name.contains("FLX4") { let _ = c.send(&[0xF0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x04, 0x05, 0x00, 0x50, 0x02, 0xF7]); }
                                 let p = profile(&name);
                                 waves = false;
-                                outs.insert(name.clone(), (Look { xdj: p.xdj, colours: p.colours, flx10: p.flx10 }, Painter::default(), c));
+                                outs.insert(name.clone(), (Look { step: if name.to_uppercase().contains("DDJ-REV") { 2 } else { 1 }, xdj: p.xdj, colours: p.colours, flx10: p.flx10, pads: p.pads, lights: p.lights.clone() }, Painter::default(), c));
                             }
                         }
                     }
                 }
                 let mut s = shared.lock();
                 s.names = ins.keys().cloned().collect();
+                let kinds: Vec<bool> = s.names.iter().map(|n| profile(n)).filter(|p| p.pads).map(|p| p.flx10).collect();
+                SHORT_LOOPS_FIRST.store(kinds.is_empty() || kinds.contains(&true), Relaxed);
                 s.lit = outs.keys().cloned().collect();
                 // Everything again every two seconds, so a light can never stay wrong.
                 s.relight = true;
@@ -698,7 +761,7 @@ mod tests {
     }
     #[test]
     fn messages() {
-        let mut p = parser("DDJ-FLX4 MIDI 1", &[]);
+        let mut p = parser("DDJ-FLX4 MIDI 1", &[], None);
         assert!(matches!(p.parse(&[0x91, 0x0B, 0x7F]), Some(Input::Act(Action::Play(1), v)) if v == 1.0));
         assert!(p.parse(&[0xB0, 0x13, 0x7F]).is_none());
         assert!(matches!(p.parse(&[0xB0, 0x33, 0x7F]), Some(Input::Hw(Action::Mix(5), v)) if v == 1.0));
@@ -708,25 +771,53 @@ mod tests {
         assert!(matches!(p.parse(&[0x99, 0x02, 0x7F]), Some(Input::Act(Action::HotCue(1, 2), _))));
         assert!(matches!(p.parse(&[0x90, 0x4D, 0x7F]), Some(Input::Act(Action::LoopToggle(0), _))));
         assert!(p.parse(&[0xF8]).is_none());
-        let mut p = parser("DDJ-FLX10", &[]);
+        let mut p = parser("DDJ-FLX10", &[], None);
         assert!(matches!(p.parse(&[0x90, 0x11, 0x7F]), Some(Input::Act(Action::LoopOutDouble(0), _))));
         assert!(matches!(p.parse(&[0x91, 0x53, 0x7F]), Some(Input::Act(Action::MemCall(1, 1), _))));
         assert!(matches!(p.parse(&[0x91, 0x14, 0x7F]), Some(Input::Act(Action::LoopToggle(1), _))));
         assert!(matches!(p.parse(&[0x90, 0x5E, 0x7F]), Some(Input::Act(Action::BeatJump(0, k), _)) if k == -4.0));
         assert!(matches!(p.parse(&[0x92, 0x3C, 0x7F]), Some(Input::Act(Action::Layer(2), v)) if v == 1.0));
         assert!(matches!(p.parse(&[0x9D, 0x01, 0x7F]), Some(Input::Act(Action::HotCue(3, 1), _))));
-        let mut p = parser("DDJ-FLX6", &[]);
-        assert!(matches!(p.parse(&[0x93, 0x4D, 0x7F]), Some(Input::Act(Action::LoopToggle(3), _))));
+        let mut p = parser("DDJ-FLX6", &[], None);
+        assert!(matches!(p.parse(&[0x93, 0x4D, 0x7F]), Some(Input::Act(Action::ReloopExit(3), _))));
         assert!(matches!(p.parse(&[0x90, 0x53, 0x7F]), Some(Input::Act(Action::CallOrScale(0, 1), _))));
         p.parse(&[0xB6, 0x1A, 0x40]);
         assert!(matches!(p.parse(&[0xB6, 0x3A, 0x00]), Some(Input::Hw(Action::Mix(i), _)) if i == mix_id(3, Param::Filter)));
-        let mut p = parser("XDJ-RX3", &[]);
+        let mut p = parser("XDJ-RX3", &[], None);
         assert!(matches!(p.parse(&[0x91, 0x00, 0x7F]), Some(Input::Act(Action::Play(1), _))));
         assert!(matches!(p.parse(&[0xB4, 0x07, 0x7F]), Some(Input::Hw(Action::Mix(i), _)) if i == mix_id(1, Param::High)));
     }
     #[test]
+    fn older_and_serato_models_number_their_pads_deck_by_deck() {
+        let does = |port: &str, m: [u8; 3]| match parser(port, &[], None).parse(&m) { Some(Input::Act(a, _)) => Some(a), _ => None };
+        for port in ["PIONEER DDJ-SX", "DDJ-SX2", "DDJ-SX3", "PIONEER DDJ-SR", "DDJ-SR2", "PIONEER DDJ-SB", "DDJ-SB2", "DDJ-SB3", "DDJ-SZ", "DDJ-RX", "DDJ-RZ", "DDJ-RB", "DDJ-RR", "DDJ-1000SRT"] {
+            assert_eq!(does(port, [0x98, 0x02, 0x7F]), Some(Action::HotCue(1, 2)), "{port}");
+            assert_eq!(does(port, [0x98, 0x0A, 0x7F]), Some(Action::ClearHotCue(1, 2)), "{port}");
+            assert!(!profile(port).pads);
+        }
+        for port in ["DDJ-FLX6", "DDJ-1000", "DDJ-REV1", "DDJ-400", "DDJ-GRV6"] {
+            assert_eq!(does(port, [0x99, 0x02, 0x7F]), Some(Action::HotCue(1, 2)), "{port}");
+            assert_eq!(does(port, [0x98, 0x02, 0x7F]), Some(Action::ClearHotCue(0, 2)), "{port}");
+        }
+        assert_eq!(does("DDJ-SX3", [0x91, 0x5D, 0x7F]), Some(Action::Sync(1)));
+        assert_eq!(does("DDJ-SB3", [0x91, 0x5C, 0x7F]), Some(Action::Quantize(1)));
+        assert_eq!(does("DDJ-REV1", [0x99, 0x10, 0x7F]), Some(Action::BeatLoop(1, 0.25)));
+        assert_eq!(does("DDJ-REV1", [0x97, 0x43, 0x7F]), Some(Action::BeatJump(0, 2.0)));
+        assert_eq!(does("DDJ-FLX4", [0x90, 0x3D, 0x7F]), Some(Action::MemSet(0)));
+    }
+    #[test]
+    fn lights_follow_the_official_list() {
+        let look = Look { step: 1, xdj: false, colours: false, flx10: false, pads: false, lights: Arc::new(vec![(Action::Play(1), 0x91, 0x0B), (Action::HotCue(1, 2), 0x98, 0x02), (Action::Sync(0), 0x90, 0x5D)]) };
+        let mut p = Panel::default();
+        p.pads[1].on = true;
+        p.pads[1].hot[2] = Some([255, 0, 0]);
+        p.lamps = vec![(Action::Play(1), Glow::On)];
+        let out = Painter::default().paint(&p, &look, &[(0, 0); DECKS], true, false, false);
+        assert_eq!(out, [[0x91, 0x0B, 0x7F], [0x98, 0x02, 0x7F]]);
+    }
+    #[test]
     fn a_single_player_plays_the_deck_of_its_channel() {
-        let mut p = parser("XDJ-700", &[]);
+        let mut p = parser("XDJ-700", &[], None);
         assert!(matches!(p.parse(&[0x92, 0x00, 0x7F]), Some(Input::Act(Action::Play(2), v)) if v == 1.0));
         assert!(matches!(p.parse(&[0x91, 0x33, 0x7F]), Some(Input::Act(Action::LoadSelected(1), _))));
         assert!(matches!(p.parse(&[0xB3, 0x4F, 0x7E]), Some(Input::Act(Action::Browse, v)) if v == -2.0));
@@ -738,7 +829,7 @@ mod tests {
     }
     #[test]
     fn no_code_is_used_twice() {
-        for name in ["DDJ-FLX10", "DDJ-FLX6-GT", "DDJ-FLX4", "DDJ-400", "DDJ-800", "DDJ-1000", "XDJ-RX3", "XDJ-700"] {
+        for name in ["DDJ-FLX10", "DDJ-FLX6-GT", "DDJ-FLX4", "DDJ-400", "DDJ-800", "DDJ-1000", "DDJ-SX3", "DDJ-SB3", "DDJ-REV1", "DDJ-1000SRT", "XDJ-RX3", "XDJ-700"] {
             let mut seen = std::collections::HashSet::new();
             for b in profile(name).binds {
                 assert!(seen.insert((b.status, b.data)), "{name}: {b:?} bound twice");
@@ -748,7 +839,7 @@ mod tests {
     }
     #[test]
     fn flx10_pads_show_cue_colours() {
-        let look = Look { xdj: false, colours: true, flx10: true };
+        let look = Look { step: 1, xdj: false, colours: true, flx10: true, pads: true, lights: Default::default() };
         let mut p = Painter::default();
         let mut panel = Panel::default();
         for p in &mut panel.pads { p.on = true; }
@@ -779,14 +870,14 @@ mod tests {
     }
     #[test]
     fn browser_buttons() {
-        let mut p = parser("DDJ-FLX10", &[]);
+        let mut p = parser("DDJ-FLX10", &[], None);
         assert!(matches!(p.parse(&[0x96, 0x65, 0x7F]), Some(Input::Act(Action::Back, _))));
         assert!(matches!(p.parse(&[0xB6, 0x64, 0x7F]), Some(Input::Act(Action::Zoom, v)) if v == -1.0));
         assert!(matches!(p.parse(&[0x91, 0x5C, 0x7F]), Some(Input::Act(Action::Leader(1), _))));
     }
     #[test]
     fn deck_keys_and_pad_modes() {
-        let mut p = parser("DDJ-FLX10", &[]);
+        let mut p = parser("DDJ-FLX10", &[], None);
         assert!(matches!(p.parse(&[0x92, 0x35, 0x7F]), Some(Input::Act(Action::Quantize(2), _))));
         assert!(matches!(p.parse(&[0x91, 0x1A, 0x7F]), Some(Input::Act(Action::KeyLock(1), _))));
         let v = |m, p| -> Vec<String> { (0..8).map(|i| pad_action(m, p, 0, i).map_or("-".into(), |a| format!("{a:?}"))).collect() };
@@ -796,7 +887,7 @@ mod tests {
         assert_eq!((v(6, 0)[0].as_str(), v(6, 0)[7].as_str(), v(6, 1)[0].as_str(), v(6, 1)[7].as_str()), ("BeatLoop(0, 0.015625)", "BeatLoop(0, 2.0)", "BeatLoop(0, 4.0)", "BeatLoop(0, 512.0)"));
         assert_eq!((v(7, 1)[1].as_str(), v(7, 2)[4].as_str(), v(7, 0)[1].as_str(), v(0, 1)[7].as_str()), ("KeyShift(0, 5)", "KeyShift(0, -8)", "-", "HotCue(0, 15)"));
         // Showing waveforms, the displays get no more numbers over MIDI.
-        let look = Look { xdj: false, colours: true, flx10: true };
+        let look = Look { step: 1, xdj: false, colours: true, flx10: true, pads: true, lights: Default::default() };
         let m = Painter::default().paint(&Panel::default(), &look, &[(2, 1), (0, 0), (0, 0), (0, 0)], true, true, false);
         assert!(m.iter().all(|x| x[0] != 0xBF && x[0] != 0x9F));
         assert!(m.contains(&[0x90, 0x20, 0x7F]) && m.contains(&[0x90, 0x1B, 0]) && m.contains(&[0x91, 0x1B, 0x7F]));
@@ -809,7 +900,7 @@ mod tests {
         assert_eq!((t[0].len(), t[1].len(), t[2].len()), (54, 18, 20));
         assert_eq!(t[2][9..19], [0x00, 0x0C, 0, 0, 2, 0xE, 0xE, 0, 0, 0]);
         assert_eq!(t[1][11], 0x31);
-        let mut p = parser("DDJ-FLX10", &[]);
+        let mut p = parser("DDJ-FLX10", &[], None);
         assert!(matches!(p.parse(&[0x96, 0x05, 0x7F]), Some(Input::Act(Action::ColorFx(5), _))));
         assert!(matches!(p.parse(&[0x94, 0x2B, 0x7F]), Some(Input::Act(Action::FxType(11), _))));
         assert!(matches!(p.parse(&[0x94, 0x14, 0x7F]), Some(Input::Act(Action::FxCh(4), _))));
@@ -818,7 +909,7 @@ mod tests {
     }
     #[test]
     fn the_deck_you_touch_comes_to_the_front() {
-        let mut p = parser("DDJ-FLX6", &[]);
+        let mut p = parser("DDJ-FLX6", &[], None);
         let mut on = |m: [u8; 3]| p.parse(&m).and_then(|i| hand_on(&m, &i));
         assert_eq!(on([0x92, 0x0B, 0x7F]), Some(2)); // PLAY on deck 3
         assert_eq!(on([0x90, 0x36, 0x7F]), Some(0)); // the platter of deck 1

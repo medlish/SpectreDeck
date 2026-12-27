@@ -22,8 +22,8 @@ fn wait(what: &str, secs: u64, f: impl Fn() -> bool) { let t = Instant::now(); w
 
 #[test]
 fn two_djs() {
-    let a = Node::start(AudioCfg::default(), vec![], false, false);
-    let b = Node::start(AudioCfg::default(), vec![], false, false);
+    let a = Node::start(AudioCfg::default(), vec![], Default::default(), false, false);
+    let b = Node::start(AudioCfg::default(), vec![], Default::default(), false, false);
     *a.name.lock() = "Ada".into(); *b.name.lock() = "Ben".into();
     // Ada already plays when Ben joins.
     let f = wav("one", 128.0, 60);
@@ -96,7 +96,7 @@ fn two_djs() {
 /// LOAD pressed twice: the first press must not put its track on the doubled deck later.
 #[test]
 fn a_second_press_beats_the_first() {
-    let n = Node::start(AudioCfg::default(), vec![], false, false);
+    let n = Node::start(AudioCfg::default(), vec![], Default::default(), false, false);
     n.cmd.send(Cmd::Load(0, Job::for_file(&wav("d1", 128.0, 30)))).unwrap();
     wait("load", 20, || n.view.lock().tracks[0].is_some());
     n.input.send(Input::Act(Action::Play(0), 1.0)).unwrap();
@@ -120,7 +120,7 @@ fn a_second_press_beats_the_first() {
 fn sound_starts_when_the_device_appears() {
     let p = std::env::temp_dir().join(format!("spectredeck-device-{}", std::process::id()));
     let _ = std::fs::remove_file(&p);
-    let n = Node::start(AudioCfg { device: format!("file:{}", p.display()), ..Default::default() }, vec![], false, false);
+    let n = Node::start(AudioCfg { device: format!("file:{}", p.display()), ..Default::default() }, vec![], Default::default(), false, false);
     wait("error", 5, || n.audio.lock().error.is_some());
     n.cmd.send(Cmd::Load(0, Job::for_file(&wav("late", 128.0, 30)))).unwrap();
     wait("load", 20, || n.view.lock().tracks[0].is_some());

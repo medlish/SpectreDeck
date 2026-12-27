@@ -90,7 +90,7 @@ impl Node {
         std::thread::sleep(Duration::from_millis(150));
     }
     /// `rekordbox`: also use the assignments you changed there.
-    pub fn start(cfg: AudioCfg, custom: Vec<midi::Bind>, rekordbox: bool, use_midi: bool) -> Self {
+    pub fn start(cfg: AudioCfg, custom: Vec<midi::Bind>, turns: std::collections::HashMap<String, f64>, rekordbox: bool, use_midi: bool) -> Self {
         let clock = Arc::new(Clock::new());
         let (input, input_rx) = unbounded();
         let (cmd, cmd_rx) = unbounded();
@@ -108,7 +108,7 @@ impl Node {
             input: input.clone(), cmd, net: net_tx.clone(), view: Arc::new(Mutex::new(view(&core, 0.0, [false; DECKS]))), clock: clock.clone(), meters,
             audio: Default::default(), own: sh.own.clone(), upnp: sh.upnp.clone(), status: sh.status.clone(), name: sh.name.clone(), midi: Default::default(), screens: Default::default(), second: Default::default(), ui,
         };
-        { let mut m = node.midi.lock(); m.custom = custom; m.rb_on = rekordbox; }
+        { let mut m = node.midi.lock(); m.custom = custom; m.rb_on = rekordbox; m.turns = turns; }
         net::start(sh.clone(), net_rx, ev_tx);
         if use_midi { midi::start(node.midi.clone(), input.clone(), light_rx, node.screens.clone()); crate::screens::start(node.screens.clone(), node.view.clone(), clock.clone()); }
         let mut b = Brain {
