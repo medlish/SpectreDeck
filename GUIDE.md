@@ -121,6 +121,7 @@ If it stays on the relay, try these in order:
 | "The connection is too unstable" | Use a cable instead of Wi-Fi, and stop downloads and uploads |
 | It stays on "through a relay" | See "Port forwarding and firewall" |
 | A knob does nothing | Turn it through the value on screen (orange mark) |
+| The tempo slider does nothing after choosing a smaller range | Move it to its end, on the side of the current tempo. It catches there |
 | The jog displays of the DDJ-FLX10 don't show the tempo range or loop length | Switch on **Like in rekordbox** under Preferences, Controller |
 | The jog displays of the DDJ-FLX10 look wrong | Load the track again, or switch the displays off and on under Preferences, Controller |
 
@@ -133,9 +134,9 @@ The XDJ-700 can play one deck. The mix still comes from another controller or fr
 3. Under **Preferences, Controller, XDJ or CDJ player** choose the deck it plays. Beside another controller it starts on deck 3. (Over MIDI the player doesn't pass on the deck you pick on its own screen.)
 4. In SpectreDeck, keep your other controller as the sound device. For deck 3 or 4, switch on **4 decks**.
 
-Turn the selector to browse, press it to load. The player's screen shows nothing from SpectreDeck in this mode, and its buttons stay unlit, because it takes no messages from the computer. Its tempo slider only knows 128 steps, so use SYNC or the jog wheel for the last bit.
+Turn the selector to browse, press it to load. Touch **PERFORM** at the top right of the player's screen for hot cues, beat loops and memory cues. The player's screen shows nothing from SpectreDeck, and its buttons stay unlit, because SpectreDeck sends nothing to the player.
 
-The jog wheel feels coarser than on a DDJ, because in this mode the player only reports its speed in small steps. **Finer wheel and tempo slider (HID)**, in the same place, fixes both: the player also reports the exact wheel position and 2000 tempo steps. Leave the player in USB MIDI, the buttons still use that. SpectreDeck only listens and sends nothing to the player. If scratching moves too far or not far enough, use **Wheel size, Measure**. For beatmatching, SYNC or small nudges on the wheel work well.
+**Finer wheel and tempo slider (HID)**, under Preferences, Controller, is worth switching on. Over MIDI alone the player reports only the wheel's speed in small steps, and 128 steps of tempo. With this it also reports the exact wheel position and 2000 tempo steps. Leave the player in USB MIDI: the buttons still use that. If scratching moves too far or not far enough, use **Wheel size, Measure**.
 
 ## Reporting a problem
 

@@ -384,6 +384,41 @@ fn the_other_dj_is_visible() {
 }
 
 #[test]
+fn a_tempo_beyond_the_range_is_caught_at_the_end() {
+    let mut t = Two::new();
+    let tempo = |t: &Two| t.0[0].decks[0].tempo;
+    for _ in 0..4 { if (t.0[0].decks[0].range - 0.10).abs() > 0.001 { t.act(0, Action::TempoRange(0), 1.0); } }
+    for v in [0.0, 0.4, 0.8] { t.hw(0, Action::Tempo(0), v); }
+    assert!((tempo(&t) - 1.08).abs() < 1e-9);
+    // Round to the smaller range: +8 % lies outside of it.
+    for _ in 0..3 { t.act(0, Action::TempoRange(0), 1.0); }
+    assert!((t.0[0].decks[0].range - 0.06).abs() < 0.001 && (tempo(&t) - 1.08).abs() < 1e-9);
+    t.hw(0, Action::Tempo(0), 0.9); assert!((tempo(&t) - 1.08).abs() < 1e-9, "not there yet");
+    assert!(t.0[0].miss.map_or(true, |m| m.goal <= 1.0));
+    // The end catches, without a jump, and gives way smoothly to the slider.
+    t.hw(0, Action::Tempo(0), 1.0); assert!((tempo(&t) - 1.08).abs() < 1e-9);
+    let mut last = tempo(&t);
+    for i in 1..=40 {
+        t.hw(0, Action::Tempo(0), 1.0 - i as f64 * 0.01);
+        let now = tempo(&t);
+        assert!(now <= last + 1e-9 && last - now < 0.004, "step {i}: {last} to {now}");
+        last = now;
+    }
+    assert!((last - 1.036).abs() < 1e-9, "and is the slider's own again: {last}");
+    t.hw(0, Action::Tempo(0), 1.0); assert!((tempo(&t) - 1.06).abs() < 1e-9, "the end is the end of the range now");
+    // The wrong end does not catch, and the lower one works alike.
+    let mut t = Two::new();
+    for _ in 0..4 { if (t.0[0].decks[0].range - 0.16).abs() > 0.001 { t.act(0, Action::TempoRange(0), 1.0); } }
+    for v in [0.0, -0.5, -0.75] { t.hw(0, Action::Tempo(0), v); }
+    for _ in 0..2 { t.act(0, Action::TempoRange(0), 1.0); }
+    assert!((t.0[0].decks[0].range - 0.06).abs() < 0.001);
+    t.hw(0, Action::Tempo(0), 1.0); assert!((tempo(&t) - 0.88).abs() < 1e-9);
+    // Straight over to the lower end, as fast as a slider goes.
+    t.hw(0, Action::Tempo(0), -1.0); assert!((tempo(&t) - 0.88).abs() < 1e-9);
+    t.hw(0, Action::Tempo(0), 0.0); assert!((tempo(&t) - 1.0).abs() < 1e-9);
+}
+
+#[test]
 fn color_fx_off_with_the_second_press() {
     let on = |t: &Two| pick(t.0[0].mix[CFX].v, 8.0);
     // An ordinary button, or the one on screen.

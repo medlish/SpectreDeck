@@ -1,0 +1,35 @@
+# Working on SpectreDeck
+
+## Build and test
+
+- Tests: `cargo test` (library, `catch` = taking over controls, `sync`, `session`, `together` = two copies playing together). No network, sound or controller needed.
+- Windows release from Linux: `tools/release.sh`, which says what it needs. The zip lands in `dist/`.
+- Try the window on Linux: `cargo run -- --window --db <copy of master.db> --rows 1,10 --play`. More switches are in `src/main.rs`. Set `XDG_CONFIG_HOME` to an empty folder to keep your own settings out of it.
+- The library key is never in the source. It comes from `SPECTREDECK_LIBRARY_KEY` at build time or from the user.
+- rekordbox's library, settings and MIDI lists are only ever read.
+
+## Controllers
+
+`midi::profile(port)` gives the controls of a unit:
+
+1. `built_in()`: our own profile. Older DDJs and those for Serato (SX, SB, SR, SZ, RX, RZ, RB, RR, 1000SRT) number their pads deck by deck on channels 97 to 9A, newer ones in pairs from 97.
+2. Over it the official list from the installed rekordbox (`rbmidi::factory`, `overlay`). Not for the FLX10 and single players, which were worked out on real units.
+3. Over that the user's own changes from rekordbox, then those made in the program.
+
+`SPECTREDECK_LISTS=<folder of *.midi.csv>` stands in for rekordbox outside Windows. With `RB_LISTS` set to the same folder, `cargo test --lib coverage_report -- --ignored --nocapture` prints what each list covers. Pioneer's lists must not go into this repository.
+
+What units do that no list tells:
+
+- **DDJ-FLX10, Color FX buttons** (`96 00` to `96 05`): the unit keeps their state. A press flips it and sends the new state; there is no message on release. Writing the light changes the state too, and the unit sends that back. So the light must not blink, and the message is taken as the state, not as a press.
+- **DDJ-FLX10, reports**: some seconds after connecting it tells the state of everything, several times within milliseconds. That is no pressing of buttons.
+- **DDJ-FLX10, displays**: see [FLX10-DISPLAY.md](FLX10-DISPLAY.md).
+- **XDJ-700** in USB MIDI mode sends MIDI and, unasked and without any sign-in, HID reports of 20 bytes in the layout of the first CDJ-2000 (`src/players.rs`). MIDI always came on channel 1, whichever player number was set. Hot cues and loops are under PERFORM on its screen. We write nothing to it.
+- **XDJ-XZ** has two MIDI ports, decks and mixer: "XDJ-XZ" and "MIDIIN2 (XDJ-XZ)".
+
+SpectreDeck does not answer the sign-in with which licensed programs unlock newer players.
+
+## Conventions
+
+- Taking over a control never makes the sound jump: a knob catches at the current value, a tempo slider also at its end if the tempo lies beyond its range.
+- Feel and wording follow rekordbox. Nothing unexpected.
+- `ALPN` in `src/net.rs` changes only when two versions can no longer talk to each other. New `Action`s go at the end of the enum.

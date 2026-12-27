@@ -140,6 +140,10 @@ pub struct Miss { pub what: Action, /** Where yours stands and where it has to g
 
 #[derive(Clone, Copy)]
 struct Pick { last: Option<f64>, engaged: bool }
+/// How close to its end a tempo slider counts as there, and over how much of its way
+/// back a tempo beyond the range gives way to the slider's own.
+const EDGE: f64 = 0.97;
+const EASE: f64 = 0.15;
 
 pub struct Core {
     pub peer: u8,
@@ -156,8 +160,8 @@ pub struct Core {
     taps: [(f64, u8); DECKS],
     /// Your own last start: deck and time.
     started: Option<(usize, f64)>,
-    /// Color FX buttons: when each last said "on", and whether they say "off" on
-    /// release (as buttons do) or on the next press (as switches do).
+    /// Per deck: a tempo beyond the slider's range, caught at the slider's end.
+    beyond: [Option<f64>; DECKS],
     /// When the unit last reported its effect switch.
     fx_state: f64,
     /// How far ahead local presses take effect. One audio block: starts are then
@@ -220,7 +224,7 @@ impl Core {
         let mut mix = [Reg { v: 0.5, ver: 0, peer: 0 }; MIX_COUNT];
         for (i, m) in mix.iter_mut().enumerate() { m.v = mix_default(i); }
         Self {
-            peer, connected: false, ring: 1.0, gate: true, mem_lock: true, auto_loop: 4.0, taps: [(-9.0, 0); DECKS], started: None, fx_state: -1.0, lead: 0.003, decks: Default::default(), tracks: Default::default(), mix,
+            peer, connected: false, ring: 1.0, gate: true, mem_lock: true, auto_loop: 4.0, taps: [(-9.0, 0); DECKS], started: None, fx_state: -1.0, beyond: [None; DECKS], lead: 0.003, decks: Default::default(), tracks: Default::default(), mix,
             local: Local::default(), seen: Default::default(), front: [0, 1], miss: None, still: HashMap::new(), lock: [None; DECKS], held_at: f64::NEG_INFINITY, ticked: f64::NEG_INFINITY, by_hand: [false; DECKS], hot: HashMap::new(), mem: HashMap::new(), last_loop: [None; DECKS], cache: vec![], lamport: 0, jog: Default::default(),
             cue_held: [false; DECKS], hot_held: [None; DECKS], loop_in: [None; DECKS], begun: [false; DECKS], pick: HashMap::new(), out: vec![],
         }
@@ -577,7 +581,10 @@ impl Core {
     // knob cannot move by itself. So whenever someone else changes a value,
     // your knob lets go of it, and takes hold again once you turn it through
     // the value the crowd currently hears. Nothing ever jumps.
-    fn unpick(&mut self, a: Action) { self.pick.entry(pick_key(a)).or_insert(Pick { last: None, engaged: false }).engaged = false; }
+    fn unpick(&mut self, a: Action) {
+        if let Action::Tempo(d) = a { self.beyond[d] = None; }
+        self.pick.entry(pick_key(a)).or_insert(Pick { last: None, engaged: false }).engaged = false;
+    }
     fn value_of(&self, a: Action) -> f64 {
         match a {
             Action::Tempo(d) => (self.decks[d].tempo - 1.0) / self.decks[d].range,
@@ -600,15 +607,38 @@ impl Core {
         let crossed = p.last.map_or(false, |l| (l - cur) * (v - cur) <= 0.0);
         p.last = Some(v);
         let waited = !p.engaged;
-        if !p.engaged && (crossed || (v - cur).abs() < near) { p.engaged = true; }
+        // Sometimes the tempo lies outside the range, after choosing a smaller one. The
+        // slider can't get there, so its end on that side is where it catches.
+        let mut beyond = None;
+        if !p.engaged {
+            if crossed || (v - cur).abs() < near { p.engaged = true; }
+            else if matches!(a, Action::Tempo(_)) && cur.abs() > 1.0 && v * cur.signum() >= EDGE { p.engaged = true; beyond = Some(1.0); }
+        }
+        let engaged = p.engaged;
+        if let Action::Tempo(d) = a {
+            if beyond.is_some() { self.beyond[d] = Some(self.decks[d].tempo); }
+            else if !engaged { self.beyond[d] = None; }
+        }
         let moved = (v - *self.still.entry(pick_key(a)).or_insert(v)).abs() > 0.012;
         if moved || !waited { self.still.insert(pick_key(a), v); }
         if waited {
             let part = |x: f64| if let Action::Tempo(_) = a { (x + 1.0) / 2.0 } else { x };
             // Caught without anyone noticing that it had to be: nothing to say.
-            if !p.engaged && moved || self.miss.map_or(false, |m| m.what == a && now - m.t < 1.5) { self.miss = Some(Miss { what: a, own: part(v), goal: part(cur), t: now, caught: p.engaged }); }
+            if !p.engaged && moved || self.miss.map_or(false, |m| m.what == a && now - m.t < 1.5) { self.miss = Some(Miss { what: a, own: part(v), goal: part(cur).clamp(0.0, 1.0), t: now, caught: engaged }); }
         }
-        if p.engaged { self.set(a, v, now); }
+        if !engaged { return; }
+        // Held at the end, and from there without a jump over to what the slider says.
+        if let Action::Tempo(d) = a {
+            if let Some(held) = self.beyond[d] {
+                let way = (EDGE - v * (held - 1.0).signum()) / EASE;
+                if way < 1.0 {
+                    let own = 1.0 + v.clamp(-1.0, 1.0) * self.decks[d].range;
+                    return self.set_tempo(d, held + (own - held) * way.max(0.0), now);
+                }
+                self.beyond[d] = None;
+            }
+        }
+        self.set(a, v, now);
     }
     /// Where the physical control stands, if it is still waiting to catch.
     pub fn ghost(&self, a: Action) -> Option<f64> { self.pick.get(&pick_key(a)).filter(|p| !p.engaged).and_then(|p| p.last) }
@@ -616,15 +646,17 @@ impl Core {
     /// A synced deck takes its tempo from the master; its own fader rests.
     fn follows(&self, d: usize) -> bool { self.decks[d].synced && self.leader() != d && self.tracks[self.leader()].is_some() }
 
+    fn set_tempo(&mut self, d: usize, tempo: f64, now: f64) {
+        let mut s = self.at(d, now);
+        s.tempo = tempo;
+        if s.playing && !self.jog[d].touched { s.rate = s.tempo; }
+        self.commit(d, s, false, now);
+        self.follow(d, now);
+    }
     fn set(&mut self, a: Action, v: f64, now: f64) {
         match a {
             Action::Tempo(d) => {
-                if self.follows(d) { return; }
-                let mut s = self.at(d, now);
-                s.tempo = 1.0 + v.clamp(-1.0, 1.0) * s.range;
-                if s.playing && !self.jog[d].touched { s.rate = s.tempo; }
-                self.commit(d, s, false, now);
-                self.follow(d, now);
+                if !self.follows(d) { self.set_tempo(d, 1.0 + v.clamp(-1.0, 1.0) * self.decks[d].range, now); }
             }
             Action::Mix(i) => if i < MIX_COUNT {
                 self.put(i, v as f32);
