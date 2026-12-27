@@ -158,6 +158,7 @@ pub struct Core {
     /// Color FX buttons: when each last said "on", and whether they say "off" on
     /// release (as buttons do) or on the next press (as switches do).
     color_on: [f64; 6],
+    color_seen: [f64; 6],
     color_kind: Kind,
     /// When the unit last reported its effect switch.
     fx_state: f64,
@@ -221,7 +222,7 @@ impl Core {
         let mut mix = [Reg { v: 0.5, ver: 0, peer: 0 }; MIX_COUNT];
         for (i, m) in mix.iter_mut().enumerate() { m.v = mix_default(i); }
         Self {
-            peer, connected: false, ring: 1.0, gate: true, mem_lock: true, auto_loop: 4.0, taps: [(-9.0, 0); DECKS], started: None, fx_state: -1.0, color_on: [f64::NEG_INFINITY; 6], color_kind: Kind::Unknown, lead: 0.003, decks: Default::default(), tracks: Default::default(), mix,
+            peer, connected: false, ring: 1.0, gate: true, mem_lock: true, auto_loop: 4.0, taps: [(-9.0, 0); DECKS], started: None, fx_state: -1.0, color_on: [f64::NEG_INFINITY; 6], color_seen: [f64::NEG_INFINITY; 6], color_kind: Kind::Unknown, lead: 0.003, decks: Default::default(), tracks: Default::default(), mix,
             local: Local::default(), seen: Default::default(), front: [0, 1], miss: None, still: HashMap::new(), lock: [None; DECKS], held_at: f64::NEG_INFINITY, ticked: f64::NEG_INFINITY, by_hand: [false; DECKS], hot: HashMap::new(), mem: HashMap::new(), last_loop: [None; DECKS], cache: vec![], lamport: 0, jog: Default::default(),
             cue_held: [false; DECKS], hot_held: [None; DECKS], loop_in: [None; DECKS], begun: [false; DECKS], pick: HashMap::new(), out: vec![],
         }
@@ -658,10 +659,15 @@ impl Core {
     /// twice within an eighth of a second, and hardly anyone holds a button for one.
     fn color_press(&mut self, k: usize, down: bool, now: f64) -> bool {
         if k >= 6 { return false; }
+        // Several at once: the unit reports its state when it is connected, or the
+        // button that another press has just released.
+        let burst = (0..6).any(|o| o != k && (0.0..0.05).contains(&(now - self.color_seen[o])));
+        self.color_seen[k] = now;
         if down { self.color_on[k] = now; return true; }
-        // A switch may also report the one that another press has just released.
-        if (0..6).any(|o| o != k && (0.0..0.05).contains(&(now - self.color_on[o]))) { return false; }
-        let held = now - self.color_on[k];
+        if burst { return false; }
+        let held = now - std::mem::replace(&mut self.color_on[k], f64::NEG_INFINITY);
+        // Never pressed: it can only mean "off".
+        if !held.is_finite() { return self.color_kind != Kind::Button && pick(self.mix[CFX].v, 8.0) == k; }
         if held < 0.13 { self.color_kind = Kind::Button; } else if held > 1.0 && self.color_kind == Kind::Unknown { self.color_kind = Kind::Switch; }
         match self.color_kind { Kind::Button => false, Kind::Switch => true, Kind::Unknown => held > 0.25 }
     }

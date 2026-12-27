@@ -31,11 +31,15 @@ pub fn profile(port: &str) -> Profile {
     }
     p
 }
+/// A player's deck when its MIDI channel shall say it.
+pub const BY_CHANNEL: usize = 99;
+/// Whether this is a single player.
+pub fn is_player(port: &str) -> bool { profile(port).player }
 /// Where a controller's codes come from, to show it.
-pub enum Codes { Own, Official, Guess }
+pub enum Codes { Own, None, Official, Guess }
 pub fn codes(port: &str) -> Codes {
     let n = port.to_uppercase();
-    if n.contains("FLX10") || n.contains("XDJ-700") { Codes::Own } else if crate::rbmidi::factory(port).is_some() { Codes::Official } else { Codes::Guess }
+    if n.contains("FLX10") || n.contains("XDJ-700") { Codes::Own } else if crate::rbmidi::factory(port).is_some() { Codes::Official } else if built_in(port).binds.is_empty() { Codes::None } else { Codes::Guess }
 }
 fn built_in(port: &str) -> Profile {
     let n = port.to_uppercase();
@@ -43,8 +47,9 @@ fn built_in(port: &str) -> Profile {
     // Single players. The XDJ-700's manual lists its messages; the others are its relatives.
     if has(&["XDJ-700", "XDJ-1000", "CDJ"]) { return Profile { player: true, pads: false, lights: Default::default(), binds: player(), steps: 720.0, xdj: true, colours: false, flx10: false, listed: has(&["XDJ-700"]) }; }
     if has(&["XDJ", "OPUS", "OMNIS", "CDJ"]) { return Profile { player: false, pads: false, lights: Default::default(), binds: xdj(), steps: 720.0, xdj: true, colours: has(&["XDJ-XZ"]), flx10: false, listed: has(&["XDJ-RX3", "XDJ-XZ"]) }; }
-    // Mixers and pad boxes: only what the official list says, never a guess.
-    if has(&["DJM", "DDJ-XP", "PLX"]) { return Profile { player: false, pads: false, lights: Default::default(), binds: vec![], steps: 720.0, xdj: false, colours: false, flx10: false, listed: false }; }
+    // Mixers and pad boxes: only what the official list says, never a guess. And
+    // nothing at all for what is no DJ gear, until you assign something.
+    if has(&["DJM", "DDJ-XP", "PLX"]) || !has(&["DDJ"]) { return Profile { player: false, pads: false, lights: Default::default(), binds: vec![], steps: 720.0, xdj: false, colours: false, flx10: false, listed: false }; }
     // The older models and those made for Serato number the pads deck by deck.
     let rev1 = has(&["DDJ-REV"]);
     let old = has(&["DDJ-SX", "DDJ-SR", "DDJ-SB", "DDJ-SZ", "DDJ-RX", "DDJ-RZ", "DDJ-RB", "DDJ-RR", "1000SRT"]);
@@ -484,6 +489,10 @@ pub struct Shared {
     pub rb_on: bool,
     /// Measured wheel steps per turn, per port.
     pub turns: HashMap<String, f64>,
+    /// The deck each single player works, by port. Without an entry its MIDI channel says it.
+    pub decks: HashMap<String, usize>,
+    /// A single player is understood over HID: its MIDI would say everything twice.
+    pub hid: bool,
     /// Measuring now: which port, and the steps so far. The wheels move no deck meanwhile.
     pub counting: Option<(String, f64)>,
     pub last: String,
@@ -575,15 +584,22 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                     mi.ignore(midir::Ignore::All);
                     let (sh, tx) = (shared.clone(), send.clone());
                     let port_name = name.clone();
-                    let (flx10, ddj, pads) = { let p = profile(&name); (p.flx10, !p.xdj, p.pads) };
+                    let (flx10, ddj, pads, player) = { let p = profile(&name); (p.flx10, !p.xdj, p.pads, p.player) };
                     let mut held: HashMap<(u8, u8), Action> = HashMap::new();
                     let (mut mine, mut seen, turn) = { let s = sh.lock(); (s.own(&port_name), s.changed, s.turns.get(&port_name).copied()) };
                     let mut prs = parser(&port_name, &mine, turn);
                     let wheels: Vec<(u8, u8)> = profile(&name).binds.iter().filter(|b| b.kind == Kind::Wheel).map(|b| (b.status, b.data)).collect();
                     let mut diary = Diary::default();
+                    let mut colours = 0;
                     let cb = move |_: u64, m: &[u8], _: &mut ()| {
+                        let own_deck;
+                        let mut m = m;
                         let (mut pressed, mut handled) = (None, false);
                         let mut s = sh.lock();
+                        if player && s.hid { return; }
+                        if let (true, Some(d @ 0..=3), &[st, k, v]) = (player, s.decks.get(&port_name).copied(), m) { if (0x80..0xF0).contains(&st) { own_deck = [st & 0xF0 | d as u8, k, v]; m = &own_deck; } }
+                        // How these buttons count is not settled: their every message is worth a line.
+                        if let (true, &[0x96, k @ 0..=0x15, v]) = (flx10 && colours < 60, m) { colours += 1; crate::log::note(format!("Color FX button 96 {k:02X} {v:02X}")); }
                         if s.changed != seen { seen = s.changed; mine = s.own(&port_name); let t = s.turns.get(&port_name).copied(); prs = parser(&port_name, &mine, t); }
                         if let (Some(c), &[st, k, v, ..]) = (&mut s.counting, m) { if wheels.contains(&(st, k)) { if c.0.is_empty() { c.0 = port_name.clone(); } if c.0 == port_name { c.1 += v as f64 - 64.0; } return; } }
                         if let &[st, k, v, ..] = m {
@@ -647,7 +663,7 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                         refused.remove(&name);
                         { let p = profile(&name); crate::log::note(format!("Controller connected: {name}, {} known controls, xdj {}, flx10 {}, {} steps per turn", p.binds.len(), p.xdj, p.flx10, p.steps)); }
                         ins.insert(name.clone(), c);
-                        if let Ok(mo) = midir::MidiOutput::new("SpectreDeck") {
+                        if let (Ok(mo), false) = (midir::MidiOutput::new("SpectreDeck"), profile(&name).binds.is_empty()) {
                             // Windows numbers inputs and outputs differently ("1- DDJ-FLX4").
                             let stem = |s: &str| s.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ' || c == ':').to_string();
                             let p = mo.ports().into_iter().find(|p| mo.port_name(p).map_or(false, |n| n == name || stem(&n) == stem(&name)));
@@ -663,6 +679,9 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                 }
                 let mut s = shared.lock();
                 s.names = ins.keys().cloned().collect();
+                // A player beside another controller, which has decks 1 and 2 in its hands.
+                let gear: Vec<(String, bool)> = s.names.iter().map(|n| (n.clone(), profile(n))).filter(|p| !p.1.binds.is_empty()).map(|p| (p.0, p.1.player)).collect();
+                if gear.iter().any(|g| !g.1) { for g in gear.iter().filter(|g| g.1) { if !s.decks.contains_key(&g.0) { s.decks.insert(g.0.clone(), 2); crate::log::note(format!("{} plays deck 3", g.0)); } } }
                 let kinds: Vec<bool> = s.names.iter().map(|n| profile(n)).filter(|p| p.pads).map(|p| p.flx10).collect();
                 SHORT_LOOPS_FIRST.store(kinds.is_empty() || kinds.contains(&true), Relaxed);
                 s.lit = outs.keys().cloned().collect();
@@ -804,6 +823,11 @@ mod tests {
         assert_eq!(does("DDJ-REV1", [0x99, 0x10, 0x7F]), Some(Action::BeatLoop(1, 0.25)));
         assert_eq!(does("DDJ-REV1", [0x97, 0x43, 0x7F]), Some(Action::BeatJump(0, 2.0)));
         assert_eq!(does("DDJ-FLX4", [0x90, 0x3D, 0x7F]), Some(Action::MemSet(0)));
+    }
+    #[test]
+    fn other_gear_does_nothing_by_itself() {
+        for port in ["TouchOSC Bridge", "nanoKONTROL2", "DJM-900NXS2"] { assert!(profile(port).binds.is_empty(), "{port}"); }
+        assert!(is_player("XDJ-700 MIDI") && !is_player("DDJ-FLX10") && !is_player("XDJ-XZ"));
     }
     #[test]
     fn lights_follow_the_official_list() {

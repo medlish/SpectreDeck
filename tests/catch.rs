@@ -399,6 +399,12 @@ fn color_fx_off_with_the_second_press() {
     // Chosen on screen or by the partner meanwhile: every press still does something.
     step(&mut t, 1, 1.0, 1.0); t.settle(); t.act(1, Action::ColorFx(4), 1.0); assert_eq!(on(&t), 4);
     step(&mut t, 1, 0.0, 1.0); assert_eq!(on(&t), 1);
+    // Connecting, the FLX10 reports all six as off. That is no press and teaches nothing.
+    let mut t = Two::new();
+    for round in 0..3 {
+        for k in 0..6 { step(&mut t, k, 0.0, if k == 0 { 1.0 } else { 0.0001 }); assert_eq!(on(&t), 5, "round {round}"); }
+    }
+    step(&mut t, 2, 1.0, 1.0); step(&mut t, 2, 0.0, 0.2); assert_eq!(on(&t), 2, "a slow press of an ordinary button");
     // An ordinary button, which says "off" when let go.
     let mut t = Two::new();
     for held in [0.08, 0.1, 0.4, 3.0] {

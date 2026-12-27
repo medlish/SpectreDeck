@@ -23,6 +23,7 @@ pub mod model;
 pub mod net;
 pub mod node;
 pub mod partner;
+pub mod players;
 pub mod preview;
 pub mod rbmidi;
 pub mod record;

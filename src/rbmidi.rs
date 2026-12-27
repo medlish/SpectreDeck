@@ -53,7 +53,13 @@ fn factory_folders() -> Vec<PathBuf> { std::env::var_os("SPECTREDECK_LISTS").map
 /// The list for a port, out of these names. "DDJ-SX" is not a "DDJ-SX3", but a
 /// "DDJ-FLX6-GT" is a DDJ-FLX6.
 fn pick<'a>(port: &str, names: &'a [String]) -> Option<&'a String> {
-    let p = device(port).to_uppercase();
+    let mut p = device(port).to_uppercase();
+    // Windows calls the second port of a unit "MIDIIN2 (XDJ-XZ)", rekordbox "XDJ-XZ (2)".
+    if let Some((n, name)) = p.strip_prefix("MIDIIN").and_then(|s| s.strip_suffix(')')).and_then(|s| s.split_once(" (")) {
+        let second = format!("{} ({n}).MIDI.CSV", device(name));
+        return names.iter().find(|x| x.to_uppercase() == second);
+    }
+    p.truncate(p.trim_end().len());
     let fits = |n: &str| {
         let n = n.to_uppercase();
         let n = n.strip_suffix(".MIDI.CSV")?;
@@ -188,7 +194,7 @@ fn action(name: &str, deck: Option<usize>) -> Option<Action> {
         "PlayPause" => Play(d), "Cue" => Cue(d), "JumpToTrackStart" => ToStart(d), "Sync" => Sync(d), "Master" => Leader(d), "MasterTempo" => KeyLock(d), "Quantize" => Quantize(d),
         "TempoSlider" => Tempo(d), "TempoRange" => TempoRange(d), "TempoReset" => TempoReset(d),
         "LoopIn" => LoopIn(d), "LoopOut" => LoopOut(d), "4BeatLoop" | "4BeatLoopLongPress" | "AutoLoop" => LoopToggle(d), "ReloopExit" => ReloopExit(d), "ActiveLoop" => Reloop(d), "LoopHalf" => LoopScale(d, 0.5), "LoopDouble" => LoopScale(d, 2.0),
-        "Memory" => MemSet(d), "Delete" => MemDelete(d), "Parameter1Left_HotCue" => MemCall(d, -1), "Parameter1Right_HotCue" => MemCall(d, 1),
+        "BeatLoop8" => BeatLoop(d, 8.0), "Memory" => MemSet(d), "Delete" => MemDelete(d), "Parameter1Left_HotCue" => MemCall(d, -1), "Parameter1Right_HotCue" => MemCall(d, 1),
         "Jump4Fwd" => BeatJump(d, 4.0), "Jump4Prev" => BeatJump(d, -4.0), "Jump16Fwd" => BeatJump(d, 16.0), "Jump16Prev" => BeatJump(d, -16.0),
         "Jump8Fwd" => BeatJump(d, 8.0), "Jump8Prev" => BeatJump(d, -8.0), "SemitoneUp" => KeyStep(d, 1), "SemitoneDown" => KeyStep(d, -1),
         "CallNext" => MemCall(d, 1), "CallPrev" => MemCall(d, -1), "SearchFwd" => Search(d, 1), "SearchRev" => Search(d, -1), "TrackPrev" => ToStart(d), "Deck" | "DeckState" => Layer(d),
@@ -221,10 +227,10 @@ mod tests {
     /// Not a test of ours: prints what the official lists in RB_LISTS would give.
     #[test]
     fn lists_are_found_by_the_name_of_the_port() {
-        let names: Vec<String> = ["DDJ-SX.midi.csv", "PIONEER DDJ-SB.midi.csv", "DDJ-SB2.midi.csv", "DDJ-1000.midi.csv", "DDJ-FLX6.midi.csv", "Pioneer DJ XDJ-RR.midi.csv", "XDJ-XZ (1).midi.csv", "DDJ-ERGO MIDI.midi.csv", "readme.txt"].map(String::from).to_vec();
+        let names: Vec<String> = ["DDJ-SX.midi.csv", "PIONEER DDJ-SB.midi.csv", "DDJ-SB2.midi.csv", "DDJ-1000.midi.csv", "DDJ-FLX6.midi.csv", "Pioneer DJ XDJ-RR.midi.csv", "XDJ-XZ (1).midi.csv", "XDJ-XZ (2).midi.csv", "DDJ-ERGO MIDI.midi.csv", "readme.txt"].map(String::from).to_vec();
         let f = |p: &str| pick(p, &names).map(|n| n.replace(".midi.csv", ""));
-        for (port, list) in [("DDJ-SX", "DDJ-SX"), ("2- DDJ-SX", "DDJ-SX"), ("PIONEER DDJ-SX", "DDJ-SX"), ("PIONEER DDJ-SB", "PIONEER DDJ-SB"), ("DDJ-SB2", "DDJ-SB2"), ("DDJ-FLX6-GT", "DDJ-FLX6"), ("XDJ-RR", "Pioneer DJ XDJ-RR"), ("XDJ-XZ", "XDJ-XZ (1)")] { assert_eq!(f(port).as_deref(), Some(list), "{port}"); }
-        for port in ["DDJ-SX3", "DDJ-SB3", "DDJ-1000SRT", "DDJ-FLX4", "nanoKONTROL2"] { assert_eq!(f(port), None, "{port}"); }
+        for (port, list) in [("DDJ-SX", "DDJ-SX"), ("2- DDJ-SX", "DDJ-SX"), ("PIONEER DDJ-SX", "DDJ-SX"), ("PIONEER DDJ-SB", "PIONEER DDJ-SB"), ("DDJ-SB2", "DDJ-SB2"), ("DDJ-FLX6-GT", "DDJ-FLX6"), ("XDJ-RR", "Pioneer DJ XDJ-RR"), ("XDJ-XZ", "XDJ-XZ (1)"), ("MIDIIN2 (XDJ-XZ)", "XDJ-XZ (2)"), ("MIDIIN2 (2- XDJ-XZ)", "XDJ-XZ (2)")] { assert_eq!(f(port).as_deref(), Some(list), "{port}"); }
+        for port in ["MIDIIN2 (DDJ-1000)", "DDJ-SX3", "DDJ-SB3", "DDJ-1000SRT", "DDJ-FLX4", "nanoKONTROL2"] { assert_eq!(f(port), None, "{port}"); }
     }
     #[test]
     fn the_official_list_goes_over_ours() {

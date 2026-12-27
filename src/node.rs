@@ -64,7 +64,7 @@ pub struct Node {
     pub upnp: Arc<std::sync::atomic::AtomicBool>,
     /// Your library, to recognise tracks the other DJ loads.
     pub own: Arc<Mutex<Vec<net::Own>>>,
-    pub status: Arc<Mutex<net::Status>>, pub name: Arc<Mutex<String>>, pub midi: midi::MidiShared, pub screens: Arc<crate::screens::Link>, pub second: audio::SecondInfo,
+    pub status: Arc<Mutex<net::Status>>, pub name: Arc<Mutex<String>>, pub midi: midi::MidiShared, pub screens: Arc<crate::screens::Link>, pub players: Arc<crate::players::Players>, pub second: audio::SecondInfo,
     /// Browse and load presses from the controller, and messages for the user.
     pub ui: Receiver<UiEvent>,
     pub preview: Preview,
@@ -106,11 +106,11 @@ impl Node {
             recorder: crate::record::Recorder::start(meters.clone(), move |s, p| { let _ = say2.send(match p { Some(p) => UiEvent::Recorded(s, p), None => UiEvent::Notice(s) }); }),
             preview: Preview::start(meters.clone(), move |s| { let _ = say.send(UiEvent::Notice(s)); }),
             input: input.clone(), cmd, net: net_tx.clone(), view: Arc::new(Mutex::new(view(&core, 0.0, [false; DECKS]))), clock: clock.clone(), meters,
-            audio: Default::default(), own: sh.own.clone(), upnp: sh.upnp.clone(), status: sh.status.clone(), name: sh.name.clone(), midi: Default::default(), screens: Default::default(), second: Default::default(), ui,
+            audio: Default::default(), own: sh.own.clone(), upnp: sh.upnp.clone(), status: sh.status.clone(), name: sh.name.clone(), midi: Default::default(), screens: Default::default(), players: Default::default(), second: Default::default(), ui,
         };
         { let mut m = node.midi.lock(); m.custom = custom; m.rb_on = rekordbox; m.turns = turns; }
         net::start(sh.clone(), net_rx, ev_tx);
-        if use_midi { midi::start(node.midi.clone(), input.clone(), light_rx, node.screens.clone()); crate::screens::start(node.screens.clone(), node.view.clone(), clock.clone()); }
+        if use_midi { crate::players::start(node.players.clone(), node.midi.clone(), input.clone()); midi::start(node.midi.clone(), input.clone(), light_rx, node.screens.clone()); crate::screens::start(node.screens.clone(), node.view.clone(), clock.clone()); }
         let mut b = Brain {
             preview: node.preview.clone(), recorder: node.recorder.clone(),
             core, clock: clock.clone(), files: sh.files, net: net_tx, ui: ui_tx, view: node.view.clone(), meters: node.meters.clone(), info: node.audio.clone(), input,

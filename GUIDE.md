@@ -130,12 +130,12 @@ The XDJ-700 can play one deck. The mix still comes from another controller or fr
 
 1. Connect the player to the computer with the USB cable, and install Pioneer DJ's driver for it if Windows doesn't find it.
 2. On the player, touch **BROWSE (SEARCH)**, then **LINK**, and choose **CONTROL MODE**, then **USB MIDI**.
-3. The player's own screen then lets you choose which deck it controls. Pick a deck your other controller doesn't use. (If your firmware doesn't ask, set it under **MENU (UTILITY)** held for a second, **MIDI CHANNEL**: channel 1 is deck 1, channel 3 deck 3.)
+3. Under **Preferences, Controller, XDJ or CDJ player** choose the deck it plays. Beside another controller it starts on deck 3. (Over MIDI the player doesn't pass on the deck you pick on its own screen.)
 4. In SpectreDeck, keep your other controller as the sound device. For deck 3 or 4, switch on **4 decks**.
 
 Turn the selector to browse, press it to load. The player's screen shows nothing from SpectreDeck in this mode, and its buttons stay unlit, because it takes no messages from the computer. Its tempo slider only knows 128 steps, so use SYNC or the jog wheel for the last bit.
 
-The jog wheel feels coarser than on a DDJ, because in this mode the player only reports its speed in small steps. Pioneer's players also have a finer HID mode. SpectreDeck doesn't use it yet: how it works on this model isn't publicly documented, and nobody has tried it with SpectreDeck. For beatmatching, SYNC or small nudges on the wheel work well.
+The jog wheel feels coarser than on a DDJ, because in this mode the player only reports its speed in small steps. Pioneer's players also have a finer HID connection. **Try the finer HID connection** in the same place listens to it. This is a trial: how the XDJ-700 uses it isn't publicly documented. SpectreDeck sends nothing to the player and doesn't sign in as licensed software, so if the player asks for that, stay with USB MIDI. The line below the switch says what it found. For beatmatching, SYNC or small nudges on the wheel work well.
 
 ## Reporting a problem
 

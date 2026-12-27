@@ -25,7 +25,7 @@ New here? The [guide](GUIDE.md) covers setting up, opening and joining a session
 | DDJ-SX, SX2, SR, SB, SB2, SZ, RX, RB, RR, RZ, RZX, ERGO, WeGO4 | The same. Before 0.12 their pads worked the wrong deck |
 | DDJ-SX3, SR2, SB3, SZ2, REV1, 1000SRT | Made for Serato, so rekordbox has no list. Main controls built in, from public sources. Not yet tried on a real unit |
 | XDJ-RX, RX2, RX3, RR, XZ, AZ, AERO, R1, OPUS-QUAD, OMNIS-DUO | Codes from the official list. They mix in hardware, so the other DJ's moves on the mixer can't be heard through yours: use the sound of the PC. Not yet tried on a real unit |
-| XDJ-700 | Not yet tried on a real unit. One deck without a mixer, see the [guide](GUIDE.md#using-an-xdj-700) |
+| XDJ-700 | Connected to a real unit, test under way. One deck without a mixer, see the [guide](GUIDE.md#using-an-xdj-700) |
 | XDJ-1000, CDJ models | Use the XDJ-700's codes, which is a guess for them |
 | DDJ-REV7 and other motorised platters | The platters don't work yet: they report a position instead of steps |
 | DJM mixers, DDJ-XP1, XP2 | Only the few controls in the official list. A DJM mixes in hardware, so its channel faders and EQ do nothing here |
@@ -135,6 +135,7 @@ All traffic is encrypted end to end between the two computers (QUIC with TLS 1.3
 | `src/fx.rs` | Beat FX and Color FX |
 | `src/eggs.rs` | Read it if you don't mind spoilers |
 | `src/stretch.rs` | Master Tempo and key shift, with `third_party/rubberband` |
+| `src/players.rs` | Listens to single players over HID (trial) |
 | `src/screens.rs` | Waveforms on the DDJ-FLX10's jog displays |
 | `src/midi.rs` | Controller profiles, lights, assigning controls |
 | `src/net.rs` | Encrypted peer-to-peer connection (iroh), clock, track transfer |

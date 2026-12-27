@@ -107,10 +107,10 @@ pub struct Browser { list: Option<String>, track: String, folders: Vec<String>, 
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Settings { pub name: String, /** Your colour in a session. */ pub color: [u8; 3], pub audio: AudioCfg, pub library: String, /** Key of rekordbox's library, for builds without one. */ pub library_key: String, #[serde(deserialize_with = "known")] pub controls: Vec<Bind>, /** Measured wheel steps per turn, per controller. */ #[serde(deserialize_with = "or_default")] pub turns: HashMap<String, f64>, /** Only in files from before 0.8. */ #[serde(skip_serializing)] quant: Option<[bool; DECKS]>, #[serde(skip_serializing)] keylock: Option<[bool; DECKS]>, /** As you left it last time. */ #[serde(deserialize_with = "or_default")] pub booth: Booth, #[serde(deserialize_with = "or_default")] pub pads: Pads, #[serde(deserialize_with = "or_default")] pub browser: Browser, pub zoom: f32, /** Browser columns: preview (0 = automatic), title's share, BPM, key, time. */ #[serde(deserialize_with = "or_default")] pub cols: Cols, /** Ask the router to open a port. */ /** Use the MIDI assignments you changed in rekordbox. */ pub rb_midi: bool, /** Recordings: folder (empty = the usual one), and whether to wait for music. */ pub rec_dir: String, pub rec_wait: bool, /** Seconds of silence that end a recording (0 = never). */ pub rec_stop: u32, pub upnp: bool, pub jog_waves: bool, /** Draw them the way rekordbox does. */ pub jog_rb: bool, /** Found out by the test: what the display takes for each tempo range. */  /** Hot cues on a paused deck play only while held. */ pub gate: bool, /** Memory cues can't be called while playing. */ pub mem_lock: bool, /** Beats of the 4 BEAT button. */ pub loop_beats: f32, /** How keys are written. */ #[serde(deserialize_with = "or_default")] pub keys: Style, /** Tracks up to this many steps on the wheel from the master are marked; -1 marks none. */ pub key_steps: i32, /** The small waveform stands on its bottom line. */ pub half_wave: bool, pub fx_bar: bool, pub eggs: bool, /** Show the other DJ what you browse and listen to. */ pub share: bool, pub four_decks: bool, pub mixer: bool, pub ring: f64 }
+pub struct Settings { pub name: String, /** Your colour in a session. */ pub color: [u8; 3], pub audio: AudioCfg, pub library: String, /** Key of rekordbox's library, for builds without one. */ pub library_key: String, #[serde(deserialize_with = "known")] pub controls: Vec<Bind>, /** Measured wheel steps per turn, per controller. */ #[serde(deserialize_with = "or_default")] pub turns: HashMap<String, f64>, /** Only in files from before 0.8. */ #[serde(skip_serializing)] quant: Option<[bool; DECKS]>, #[serde(skip_serializing)] keylock: Option<[bool; DECKS]>, /** As you left it last time. */ #[serde(deserialize_with = "or_default")] pub booth: Booth, #[serde(deserialize_with = "or_default")] pub pads: Pads, #[serde(deserialize_with = "or_default")] pub browser: Browser, pub zoom: f32, /** Browser columns: preview (0 = automatic), title's share, BPM, key, time. */ #[serde(deserialize_with = "or_default")] pub cols: Cols, /** Ask the router to open a port. */ /** Use the MIDI assignments you changed in rekordbox. */ pub rb_midi: bool, /** Recordings: folder (empty = the usual one), and whether to wait for music. */ pub rec_dir: String, pub rec_wait: bool, /** Seconds of silence that end a recording (0 = never). */ pub rec_stop: u32, pub upnp: bool, /** Listen to an XDJ or CDJ over HID, and the deck it plays. */ pub player_hid: bool, #[serde(deserialize_with = "or_default")] pub player_decks: HashMap<String, usize>, pub jog_waves: bool, /** Draw them the way rekordbox does. */ pub jog_rb: bool, /** Found out by the test: what the display takes for each tempo range. */  /** Hot cues on a paused deck play only while held. */ pub gate: bool, /** Memory cues can't be called while playing. */ pub mem_lock: bool, /** Beats of the 4 BEAT button. */ pub loop_beats: f32, /** How keys are written. */ #[serde(deserialize_with = "or_default")] pub keys: Style, /** Tracks up to this many steps on the wheel from the master are marked; -1 marks none. */ pub key_steps: i32, /** The small waveform stands on its bottom line. */ pub half_wave: bool, pub fx_bar: bool, pub eggs: bool, /** Show the other DJ what you browse and listen to. */ pub share: bool, pub four_decks: bool, pub mixer: bool, pub ring: f64 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { name: std::env::var("USERNAME").unwrap_or_else(|_| "DJ".into()), color: PALETTE[0], audio: AudioCfg::default(), turns: HashMap::new(), library: String::new(), library_key: String::new(), controls: vec![], quant: None, keylock: None, booth: Booth::default(), pads: Pads::default(), browser: Browser::default(), zoom: 9.0, cols: Cols::default(), rb_midi: true, rec_dir: String::new(), rec_wait: true, rec_stop: 30, upnp: true, jog_waves: true, jog_rb: true,  gate: true, mem_lock: true, loop_beats: 4.0, keys: Style::Library, key_steps: 1, half_wave: true, fx_bar: true, eggs: true, share: true, four_decks: false, mixer: true, ring: 1.0 }
+        Self { name: std::env::var("USERNAME").unwrap_or_else(|_| "DJ".into()), color: PALETTE[0], audio: AudioCfg::default(), turns: HashMap::new(), library: String::new(), library_key: String::new(), controls: vec![], quant: None, keylock: None, booth: Booth::default(), pads: Pads::default(), browser: Browser::default(), zoom: 9.0, cols: Cols::default(), rb_midi: true, rec_dir: String::new(), rec_wait: true, rec_stop: 30, upnp: true, player_hid: false, player_decks: HashMap::new(), jog_waves: true, jog_rb: true,  gate: true, mem_lock: true, loop_beats: 4.0, keys: Style::Library, key_steps: 1, half_wave: true, fx_bar: true, eggs: true, share: true, four_decks: false, mixer: true, ring: 1.0 }
     }
 }
 fn settings_path() -> Option<PathBuf> { settings_in(NAME) }
@@ -211,6 +211,8 @@ impl App {
         let _ = node.cmd.send(Cmd::AutoLoop(set.loop_beats));
         node.midi.lock().camelot = set.keys != Style::Musical;
         node.midi.lock().set_pads(&set.pads);
+        node.midi.lock().decks = set.player_decks.iter().filter(|x| *x.1 < DECKS || *x.1 == midi::BY_CHANNEL).map(|x| (x.0.clone(), *x.1)).collect();
+        node.players.want.store(set.player_hid, std::sync::atomic::Ordering::Relaxed);
         node.screens.want.store(set.jog_waves, std::sync::atomic::Ordering::Relaxed);
         node.screens.rekordbox.store(set.jog_rb, std::sync::atomic::Ordering::Relaxed);
         let mut a = Self {
@@ -318,7 +320,8 @@ impl App {
         match self.lib.as_ref().map(|l| l.prepare(&r)) {
             Some(Ok(j)) => { self.node.preview.stop(); self.thumb(&r); self.loading_row[d] = Some((v.track, r.id.clone())); let _ = self.node.cmd.send(Cmd::Load(d, j));
                 // Never load out of sight: PLAY on the controller would start another deck.
-                if !self.shown_decks.contains(&d) {
+                // A single player has its deck to itself and covers no other.
+                if !self.shown_decks.contains(&d) && !self.node.midi.lock().decks.values().any(|x| *x == d) {
                     self.shown_decks[d % 2] = d;
                     if !self.node.midi.lock().names.is_empty() { self.say(format!("Loading on deck {}. Your controller is on deck {}: press its DECK button to play this one.", d + 1, (d ^ 2) + 1)); }
                 }
@@ -979,7 +982,11 @@ impl eframe::App for App {
         }
         if !self.set.four_decks {
             // Someone uses deck 3 or 4: show them.
-            if v.decks[2].track != 0 || v.decks[3].track != 0 { self.set.four_decks = true; } else { self.shown_decks = [0, 1]; }
+            if v.decks[2].track != 0 || v.decks[3].track != 0 { self.set.four_decks = true; } else {
+                // The controller's displays follow as well.
+                for d in 0..2 { if v.front[d] != d { self.act(Action::Layer(d)); } }
+                self.shown_decks = [0, 1];
+            }
         }
         for f in ctx.input(|i| i.raw.dropped_files.clone()) {
             let Some(p) = f.path else { continue };
@@ -1151,11 +1158,12 @@ impl App {
             // With four decks, the one behind this panel stays visible as a line.
             if self.set.four_decks && !self.wide {
                 let o = d ^ 2;
-                let line = Rect::from_min_size(whole.min, vec2(whole.width(), 24.0));
+                // Below, so that the number at the top is always the deck you have in your hands.
+                let line = Rect::from_min_size(whole.left_bottom() - vec2(0.0, 24.0), vec2(whole.width(), 24.0));
                 let resp = ui.interact(line, ui.id().with("other"), Sense::click()).on_hover_text(format!("Show deck {}", o + 1));
                 ui.painter().rect_filled(line, 0.0, if resp.hovered() { RAISED } else { Color32::from_rgb(0x13, 0x13, 0x13) });
                 let y = line.center().y;
-                label(ui, pos2(line.left() + 12.0, y), Align2::CENTER_CENTER, o + 1, bold(14.0), MUTED);
+                label(ui, pos2(line.left() + 12.0, y), Align2::CENTER_CENTER, o + 1, text(13.5), MUTED);
                 if v.connected && v.decks[o].track != 0 { ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(3.0, 24.0)), 0.0, self.who(v, v.decks[o].peer)); }
                 if let Some(t) = &v.tracks[o] {
                     let os = &v.decks[o];
@@ -1165,7 +1173,7 @@ impl App {
                     cell(ui, line.left() + 41.0, y, e.left() - line.left() - 52.0, &t.meta.title, text(13.5), MUTED);
                 } else { cell(ui, line.left() + 41.0, y, 200.0, "Empty", text(13.5), Color32::from_gray(0x5A)); }
                 if resp.clicked() { self.shown_decks[d % 2] = o; self.act(Action::Layer(o)); }
-                r.min.y += 24.0;
+                r.max.y -= 24.0;
             }
 
             // The other DJ's hands: which deck, and on what.
@@ -1964,6 +1972,7 @@ impl App {
                         ui.label(RichText::new(match midi::codes(n) {
                             midi::Codes::Official => format!("{n}: button codes from the official list in your rekordbox"),
                             midi::Codes::Own => format!("{n}: built-in button codes"),
+                            midi::Codes::None => format!("{n}: does nothing until you assign its controls below"),
                             midi::Codes::Guess => format!("{n}: built-in button codes. More buttons may work with rekordbox 6 or 7 installed"),
                         }).color(MUTED));
                     });
@@ -1985,13 +1994,32 @@ impl App {
                     ui.label(RichText::new(self.node.screens.text.lock().clone()).color(MUTED));
                 });
                 ui.end_row();
+                ui.label("XDJ or CDJ player");
+                ui.vertical(|ui| {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    for n in m.names.clone().into_iter().filter(|n| midi::is_player(n)) {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{n} plays deck"));
+                            let mut d = m.decks.get(&n).copied().unwrap_or(midi::BY_CHANNEL);
+                            let was = d;
+                            for i in 0..DECKS { ui.selectable_value(&mut d, i, format!(" {} ", i + 1)); }
+                            ui.selectable_value(&mut d, midi::BY_CHANNEL, "as its MIDI channel says");
+                            if d != was { m.decks.insert(n, d); }
+                        });
+                    }
+                    if ui.checkbox(&mut self.set.player_hid, "Try the finer HID connection").on_hover_text("For a player set to HID instead of USB MIDI. A trial: SpectreDeck only listens and sends nothing to the player.").changed() { self.node.players.want.store(self.set.player_hid, Relaxed); save = true; }
+                    if self.set.player_hid {
+                        ui.add(Label::new(RichText::new(self.node.players.text.lock().clone()).color(MUTED)).wrap());
+                    }
+                });
+                ui.end_row();
                 ui.label("Outer jog ring");
                 if ui.add(Slider::new(&mut self.set.ring, 0.25..=4.0).logarithmic(true).suffix("×")).on_hover_text("How strongly turning the side of the wheel speeds up or slows down").changed() { let _ = self.node.cmd.send(Cmd::Ring(self.set.ring)); save = true; }
                 ui.end_row();
                 ui.label("Wheel size");
                 ui.vertical(|ui| {
                     match m.counting.clone() {
-                        None => if ui.add_enabled(!m.names.is_empty(), Button::new("Measure")).on_hover_text("If scratching or turning the wheel moves the track too far or not far enough").clicked() { m.counting = Some(Default::default()); },
+                        None => if ui.add_enabled(!m.names.is_empty() || self.set.player_hid, Button::new("Measure")).on_hover_text("If scratching or turning the wheel moves the track too far or not far enough").clicked() { m.counting = Some(Default::default()); },
                         Some((port, n)) => {
                             ui.label(RichText::new("Put a finger on the edge of one wheel and turn it 5 full turns in one direction. The decks stand still meanwhile.").color(CUE));
                             ui.horizontal(|ui| {
@@ -2039,6 +2067,7 @@ impl App {
                     }
                 });
                 ui.end_row();
+                if m.decks != self.set.player_decks { self.set.player_decks = m.decks.clone(); save = true; }
                 if m.turns != self.set.turns { self.set.turns = m.turns.clone(); save = true; }
                 if m.custom != self.set.controls { self.set.controls = m.custom.clone(); save = true; }
                     }
