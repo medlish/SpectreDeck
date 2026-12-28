@@ -185,7 +185,7 @@ fn ddj(old: bool) -> Vec<Bind> {
 }
 
 /// A single player, from the message list in the XDJ-700's manual. Its MIDI channel
-/// says which deck it plays. It takes no lights, and its screen shows nothing of ours.
+/// says which deck it plays. Its screen shows nothing of ours.
 fn player() -> Vec<Bind> {
     use Action::*;
     use Kind::*;
@@ -205,6 +205,14 @@ fn player() -> Vec<Bind> {
         for (k, kind, a) in [(0x10, Speed, TopSpeed(d)), (0x30, Ring, RingSpeed(d)), (0x1D, Knob, Tempo(d)), (0x1C, Strip, Needle(d)), (0x4F, Encoder, Browse)] { b(0xB0 + n, k, kind, a); }
     }
     v
+}
+
+/// Its lights, if it takes any over MIDI: the notes of its buttons, on its own channel,
+/// about the deck it plays.
+fn player_lights(d: usize, channel: u8) -> Vec<(Action, u8, u8)> {
+    use Action::*;
+    [(Play(d), 0x00), (Cue(d), 0x01), (LoopIn(d), 0x06), (LoopOut(d), 0x07), (LoopToggle(d), 0x08), (Quantize(d), 0x09), (KeyLock(d), 0x11), (HotCue(d, 0), 0x18), (HotCue(d, 1), 0x19), (HotCue(d, 2), 0x1A), (Leader(d), 0x1E), (Sync(d), 0x1F),
+        (BeatLoop(d, 0.5), 0x27), (BeatLoop(d, 1.0), 0x28), (BeatLoop(d, 2.0), 0x29), (BeatLoop(d, 4.0), 0x2A), (BeatLoop(d, 8.0), 0x2B), (BeatLoop(d, 16.0), 0x2C)].map(|(a, k)| (a, 0x90 + channel, k)).into()
 }
 
 /// XDJ all-in-ones: from the MIDI lists of the XDJ-RX3 and XDJ-XZ.
@@ -491,6 +499,8 @@ pub struct Shared {
     pub turns: HashMap<String, f64>,
     /// The deck each single player works, by port. Without an entry its MIDI channel says it.
     pub decks: HashMap<String, usize>,
+    /// The MIDI channel each player was last heard on.
+    pub channels: HashMap<String, u8>,
     /// A single player's wheel and tempo slider come over HID: not from its MIDI as well.
     pub hid: bool,
     /// What the player last said over MIDI.
@@ -554,8 +564,6 @@ fn merged(mut v: Vec<Bind>, custom: &[Bind]) -> Vec<Bind> {
     v
 }
 
-/// Whether we may write to a unit. Single players only ever get listened to.
-fn lit(p: &Profile) -> bool { !p.player && !p.binds.is_empty() }
 /// Unplugged and back within a moment, a unit has its old name again, but the old
 /// connection stays dead. It shows in messages that all fail where they used to pass.
 #[derive(Default)]
@@ -615,6 +623,7 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                         let mut s = sh.lock();
                         if player { if let &[st, k, v] = m {
                             s.said.count += 1;
+                            if (0x80..0xF0).contains(&st) && s.channels.get(&port_name) != Some(&(st & 15)) { s.channels.insert(port_name.clone(), st & 15); }
                             if st & 0xF0 == 0xB0 && k == 0x1D { s.said.tempo = Some((v as f64 / 127.0 * 2.0 - 1.0, std::time::Instant::now())); }
                             // The wheel and the tempo slider come over HID, finer.
                             if s.hid && matches!((st & 0xF0, k), (0xB0, 0x1D | 0x10 | 0x30) | (0x90 | 0x80, 0x20)) { return; }
@@ -691,10 +700,11 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                         refused.remove(&name);
                         { let p = profile(&name); crate::log::note(format!("Controller connected: {name}, {} known controls, xdj {}, flx10 {}, {} steps per turn", p.binds.len(), p.xdj, p.flx10, p.steps)); }
                         ins.insert(name.clone(), c);
-                        if let (Ok(mo), true) = (midir::MidiOutput::new("SpectreDeck"), lit(&profile(&name))) {
+                        if let (Ok(mo), false) = (midir::MidiOutput::new("SpectreDeck"), profile(&name).binds.is_empty()) {
                             // Windows numbers inputs and outputs differently ("1- DDJ-FLX4").
                             let stem = |s: &str| s.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ' || c == ':').to_string();
                             let p = mo.ports().into_iter().find(|p| mo.port_name(p).map_or(false, |n| n == name || stem(&n) == stem(&name)));
+                            if p.is_none() { crate::log::note(format!("Controller {name} has no MIDI input for lights")); }
                             if let Some(c) = p.and_then(|p| mo.connect(&p, "spectredeck-out").ok()) {
                                 let mut c = Wire { c, health: Health::default() };
                                 // Asks a DDJ-FLX4 to report where its knobs and faders stand (found by the Mixxx project).
@@ -718,6 +728,16 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                 s.relight = true;
             }
             let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            {
+                // A player shows its own deck, on its own channel, and either may have changed.
+                let s = shared.lock();
+                for (n, (look, painter, _)) in outs.iter_mut().filter(|o| is_player(o.0)) {
+                    let ch = s.channels.get(n).copied().unwrap_or(0);
+                    let d = s.decks.get(n).copied().filter(|d| *d < DECKS).unwrap_or((ch as usize).min(DECKS - 1));
+                    let l = player_lights(d, ch);
+                    if *look.lights != l { look.lights = Arc::new(l); painter.sent.clear(); }
+                }
+            }
             loop {
                 match lights.recv_deadline(until) {
                     Ok(p) => {
@@ -813,9 +833,15 @@ mod tests {
         assert!(d.line(&[0xF0, 1, 2, 0xF7], None).unwrap().starts_with("F0 01 02 F7"));
     }
     #[test]
-    fn nothing_is_written_to_a_player() {
-        for n in ["XDJ-700 MIDI", "2- XDJ-1000 MIDI", "CDJ-2000NXS2"] { assert!(!lit(&profile(n)), "{n}"); }
-        for n in ["DDJ-FLX10", "DDJ-FLX6", "XDJ-XZ"] { assert!(lit(&profile(n)), "{n}"); }
+    fn a_player_shows_its_own_deck_on_its_own_channel() {
+        let p = profile("XDJ-700 MIDI");
+        let look = Look { step: 1, xdj: p.xdj, colours: p.colours, flx10: false, pads: p.pads, lights: Arc::new(player_lights(2, 0)) };
+        let mut l = Panel::default();
+        l.lamps = vec![(Action::Play(0), Glow::Off), (Action::Play(2), Glow::On), (Action::Sync(2), Glow::Off)];
+        l.pads[2] = PadState { on: true, hot: std::array::from_fn(|i| (i == 1).then_some([255, 0, 0])), looping: None, key: 0 };
+        let out = Painter::default().paint(&l, &look, &[(0, 0); DECKS], false, false, false);
+        assert!(out.contains(&[0x90, 0x00, 0x7F]) && out.contains(&[0x90, 0x1F, 0]) && out.contains(&[0x90, 0x19, 0x7F]) && out.contains(&[0x90, 0x18, 0]), "{out:?}");
+        assert!(out.iter().all(|m| m[0] == 0x90), "nothing about the other decks");
     }
     #[test]
     fn a_dead_connection_is_noticed() {

@@ -23,7 +23,7 @@ What units do that no list tells:
 - **DDJ-FLX10, Color FX buttons** (`96 00` to `96 05`): the unit keeps their state. A press flips it and sends the new state; there is no message on release. Writing the light changes the state too, and the unit sends that back. So the light must not blink, and the message is taken as the state, not as a press.
 - **DDJ-FLX10, reports**: some seconds after connecting it tells the state of everything, several times within milliseconds. That is no pressing of buttons.
 - **DDJ-FLX10, displays**: see [FLX10-DISPLAY.md](FLX10-DISPLAY.md).
-- **XDJ-700** in USB MIDI mode sends MIDI and, unasked and without any sign-in, HID reports of 20 bytes in the layout of the first CDJ-2000 (`src/players.rs`). MIDI always came on channel 1, whichever player number was set. Hot cues and loops are under PERFORM on its screen. We write nothing to it.
+- **XDJ-700** in USB MIDI mode sends MIDI and, unasked and without any sign-in, HID reports of 20 bytes in the layout of the first CDJ-2000 (`src/players.rs`). MIDI always came on channel 1, whichever player number was set. Hot cues and loops are under PERFORM on its screen. The wheel measured 7315 steps per turn, once and by hand. Where its lights are is unknown: Mixxx names places for the first CDJ-2000 without having tried them, and the **Light test** in the Preferences goes through them. Pioneer DJ says that the enlarged waveform is [not displayed while controlling rekordbox](https://cdn.rekordbox.com/files/20200124130852/CDJ_XDJ_Control_Mapping_en.pdf).
 - **XDJ-XZ** has two MIDI ports, decks and mixer: "XDJ-XZ" and "MIDIIN2 (XDJ-XZ)".
 
 SpectreDeck does not answer the sign-in with which licensed programs unlock newer players.
