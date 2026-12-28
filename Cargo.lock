@@ -4259,7 +4259,7 @@ dependencies = [
 
 [[package]]
 name = "spectredeck"
-version = "0.12.7"
+version = "0.12.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

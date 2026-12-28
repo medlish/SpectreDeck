@@ -1556,9 +1556,10 @@ impl App {
         ui.painter().rect_filled(full, 0.0, PANEL);
         if self.lib.is_none() {
             ui.scope_builder(UiBuilder::new().max_rect(full.shrink(18.0)), |ui| {
-                ui.label(RichText::new("No library open").font(bold(19.0)));
+                ui.label(RichText::new("Set up your music library").font(bold(19.0)));
                 ui.label(RichText::new(&self.lib_error).color(MUTED));
-                ui.label("Drop music files onto a deck, or point SpectreDeck to your rekordbox master.db or VirtualDJ database.xml:");
+                ui.add_space(4.0);
+                ui.label("A one-time step. SpectreDeck reads your tracks, cues and playlists from rekordbox or VirtualDJ — only reading, never changing them. rekordbox is found automatically; for VirtualDJ, paste the path to its database.xml (one per drive, e.g. E:\\VirtualDJ\\database.xml). Or just drop music files onto a deck to start without a library.");
                 ui.horizontal(|ui| {
                     ui.add(TextEdit::singleline(&mut self.set.library).hint_text(library::default_db().display().to_string()).desired_width(430.0));
                     if library::needs_key() { ui.add(TextEdit::singleline(&mut self.set.library_key).password(true).hint_text("library key").desired_width(200.0)); }
@@ -2210,9 +2211,9 @@ impl App {
                 ui.label("Surprises");
                 if ui.checkbox(&mut self.set.eggs, "Easter eggs").changed() { save = true; }
                 ui.end_row();
-                ui.label("rekordbox library");
+                ui.label("Music library").on_hover_text("Your rekordbox master.db or VirtualDJ database.xml. rekordbox is found automatically; for VirtualDJ, paste the path to its database.xml (one per drive, e.g. E:\\VirtualDJ\\database.xml).");
                 ui.horizontal(|ui| {
-                    ui.add(TextEdit::singleline(&mut self.set.library).hint_text("Found automatically").desired_width(250.0));
+                    ui.add(TextEdit::singleline(&mut self.set.library).hint_text("rekordbox found automatically").desired_width(250.0));
                     if ui.button("Open").clicked() { self.args.db = None; save = true; self.open_library(); }
                 });
                 ui.end_row();

@@ -116,7 +116,7 @@ If it stays on the relay, try these in order:
 | Crackling, dull or broken sound | Look at "Interruptions" under Preferences, Audio. If the number grows, raise the buffer to 5 or 10 ms. Plug the controller straight into the PC, not into a hub, and use the laptop's charger |
 | Sound but no CUE with an ASIO driver | Choose the Headphones output under Preferences, Audio. The DDJ-FLX6 and FLX4 work best without ASIO: take the normal entry with their name and Exclusive mode |
 | Nothing in the headphones | Under Preferences, Audio choose the controller itself as sound device (the DDJ-FLX6 and FLX4 have no ASIO entry: take the normal one with their name) and switch on **Exclusive mode**. "Headphone output found" must appear below. Then press CUE on a channel, turn HEADPHONES MIX to CUE and raise HEADPHONES LEVEL |
-| "No library open" | Start rekordbox once on this PC and point SpectreDeck to your `master.db`, or to a VirtualDJ `database.xml` |
+| Library not opening | Point SpectreDeck to your rekordbox `master.db` (found automatically) or your VirtualDJ `database.xml` (one per drive, e.g. `E:\VirtualDJ\database.xml`) |
 | A track has an orange "!" | Its file is missing. Connect the USB stick or drive it is on. If you moved the file, relocate it in rekordbox and open the playlist again |
 | "That invite code is not complete" | Copy the code again with the button and paste all of it |
 | "The other DJ could not be reached" | Is their session still open? Is it the newest code? Do you both have the same version? |

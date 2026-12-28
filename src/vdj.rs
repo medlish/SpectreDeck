@@ -28,6 +28,12 @@ struct Song {
     key: String,
     bpm: f64,
     length: f64,
+    /// The downbeat anchor, in seconds, from the Scan — where a beat sits.
+    phase: Option<f64>,
+    /// A constant-tempo track's locked beat period, in seconds.
+    rigid: Option<f64>,
+    /// A variable-tempo track's full beatgrid string, when the Scan carries one.
+    grid_raw: Option<String>,
     pois: Vec<Poi>,
 }
 
@@ -61,17 +67,22 @@ fn parse(text: &str) -> (HashMap<String, Song>, Vec<String>) {
             Ok(XmlEvent::StartElement { name, attributes, .. }) => {
                 let at = |k: &str| attributes.iter().find(|a| a.name.local_name == k).map(|a| a.value.clone());
                 match name.local_name.as_str() {
-                    "Song" => { path = at("FilePath"); cur = Some(Song { title: String::new(), artist: String::new(), key: String::new(), bpm: 0.0, length: 0.0, pois: vec![] }); }
+                    "Song" => { path = at("FilePath"); cur = Some(Song { title: String::new(), artist: String::new(), key: String::new(), bpm: 0.0, length: 0.0, phase: None, rigid: None, grid_raw: None, pois: vec![] }); }
                     "Tags" => if let Some(s) = &mut cur {
                         if let Some(v) = at("Title") { s.title = v; }
                         if let Some(v) = at("Author") { s.artist = v; }
                         if let Some(v) = at("Key") { s.key = v; }
                         if let Some(v) = at("Bpm") { s.bpm = bpm_of(num(&v)); }
                     },
-                    // The scan is the engine's own analysis, so it wins over the tag.
+                    // The scan is the engine's own analysis, so it wins over the tag,
+                    // and it carries the beatgrid: a phase, a locked period, or a full
+                    // variable grid.
                     "Scan" => if let Some(s) = &mut cur {
                         if let Some(v) = at("Bpm") { s.bpm = bpm_of(num(&v)); }
                         if let Some(v) = at("Key") { s.key = v; }
+                        s.phase = at("Phase").as_deref().map(num);
+                        s.rigid = at("Rigid").as_deref().map(num).filter(|r| *r > 0.0);
+                        s.grid_raw = at("BeatGrid").filter(|g| g.contains('['));
                     },
                     "Infos" => if let Some(s) = &mut cur {
                         if let Some(v) = at("SongLength") { s.length = num(&v); }
@@ -120,6 +131,20 @@ impl Song {
         let title = if self.title.trim().is_empty() { stem(path) } else { self.title.clone() };
         Row { id: path.into(), title, artist: self.artist.clone(), key: self.key.clone(), bpm: self.bpm, length: self.length as i64, path: path.into(), anlz: String::new(), image: String::new() }
     }
+    /// The beatgrid VirtualDJ stored: a full variable grid when it analysed one,
+    /// else a steady grid from the BPM anchored at the stored phase. None when the
+    /// track was never analysed (`run` then takes a phase from the audio).
+    fn grid(&self) -> Option<Grid> {
+        if let Some(raw) = &self.grid_raw {
+            let beats = parse_grid(raw);
+            if beats.len() >= 2 { return Some(Grid::new(beats, 1)); }
+        }
+        let phase = self.phase?;
+        if self.bpm <= 0.0 { return None; }
+        let period = self.rigid.unwrap_or(60.0 / self.bpm);
+        let len = if self.length > 1.0 { self.length } else { 600.0 };
+        Some(Grid::constant(60.0 / period, phase.rem_euclid(period), len))
+    }
     /// Cues for the loaded deck: hot cues in their slots, everything else a memory cue.
     /// A loop's length is stored in beats, so it needs the BPM to become an end time.
     fn cues(&self) -> ([Option<HotCue>; HOTS], Vec<Mem>, [String; HOTS]) {
@@ -129,8 +154,8 @@ impl Song {
             let start = p.pos.max(0.0);
             let end = (p.kind == "loop" && period > 0.0).then(|| p.size.map(|b| start + b * period)).flatten();
             match slot_of(p) {
-                Some(i) => { names[i] = p.name.trim().into(); hot[i] = Some(HotCue { start, end, rgb: p.color.unwrap_or(HOT_RGB) }); }
-                None => mem.push(Mem { start, end, name: p.name.trim().into() }),
+                Some(i) => { names[i] = clean(&p.name); hot[i] = Some(HotCue { start, end, rgb: p.color.unwrap_or(HOT_RGB) }); }
+                None => mem.push(Mem { start, end, name: clean(&p.name) }),
             }
         }
         (hot, mem, names)
@@ -139,12 +164,35 @@ impl Song {
     fn marks(&self) -> Vec<Mark> {
         self.pois.iter().filter(|p| is_cue(p)).map(|p| {
             let slot = slot_of(p);
-            Mark { slot, start: p.pos.max(0.0), rgb: p.color.unwrap_or(if slot.is_some() { HOT_RGB } else { MEM_RGB }), name: p.name.clone() }
+            Mark { slot, start: p.pos.max(0.0), rgb: p.color.unwrap_or(if slot.is_some() { HOT_RGB } else { MEM_RGB }), name: clean(&p.name) }
         }).collect()
     }
 }
 
 fn stem(path: &str) -> String { Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() }
+/// Tidy a cue name: drop control characters and cap the length, so a mangled name
+/// (VirtualDJ keeps whatever was typed) can't spill across the waveform.
+fn clean(s: &str) -> String { s.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(32).collect() }
+
+/// VirtualDJ's variable beatgrid, `9813[time:beats,period]…`: each bracket a run of
+/// `beats` beats from `time` to the next anchor. We interpolate the beat times, which
+/// also covers a segment that leaves its period out.
+fn parse_grid(raw: &str) -> Vec<f64> {
+    let anchors: Vec<(f64, i64)> = raw.split('[').skip(1).filter_map(|seg| {
+        let mut it = seg.split(']').next()?.split([':', ',']);
+        let t: f64 = it.next()?.trim().parse().ok()?;
+        let n: i64 = it.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        Some((t, n))
+    }).collect();
+    let mut beats = vec![];
+    for w in anchors.windows(2) {
+        let ((t, n), (t2, _)) = (w[0], w[1]);
+        if n > 0 && t2 > t { for j in 0..n { beats.push(t + j as f64 * (t2 - t) / n as f64); } }
+    }
+    if let Some((t, _)) = anchors.last() { beats.push(*t); }
+    beats.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    beats
+}
 /// A row for a playlist entry whose file isn't in the database (still playable).
 fn bare_row(path: &str) -> Row { Row { id: path.into(), title: stem(path), path: path.into(), ..Default::default() } }
 
@@ -163,10 +211,12 @@ impl Source for Vdj {
     }
 
     fn prepare(&self, row: &Row) -> Result<Job> {
-        let (hot, memory, names) = self.songs.get(&row.path).map(|s| s.cues()).unwrap_or_default();
-        // No grid here: VirtualDJ doesn't store the downbeat, so `run` lays one from the
-        // BPM and the track's own onsets.
-        Ok(Job::with(row.clone(), None, hot, memory, names))
+        let s = self.songs.get(&row.path);
+        // VirtualDJ's own grid when it analysed one; otherwise `run` finds a phase from
+        // the audio using the BPM.
+        let grid = s.and_then(|s| s.grid());
+        let (hot, memory, names) = s.map(|s| s.cues()).unwrap_or_default();
+        Ok(Job::with(row.clone(), grid, hot, memory, names))
     }
 
     fn thumb(&self, row: &Row) -> (crate::thumbs::WaveSrc, Option<PathBuf>) {
@@ -220,7 +270,7 @@ mod tests {
     const DB: &str = r#"<VirtualDJ_Database Version="2026">
  <Song FilePath="C:\Music\A &amp; B.mp3" FileSize="100">
   <Tags Author="A &amp; B" Title="Song One" Key="Am" Bpm="0.5" />
-  <Scan Bpm="0.46875" Key="8A" />
+  <Scan Bpm="0.46875" Key="8A" Phase="0.1" Rigid="0.46875" />
   <Infos SongLength="180.5" />
   <Poi Pos="15.9" Num="1" Name="Intro" Color="4283479295" Type="cue" />
   <Poi Pos="60.0" Num="2" Name="Drop" Type="cue" />
@@ -279,6 +329,21 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[test]
+    fn grid_from_scan_phase_and_rigid() {
+        let g = parse(DB).0["C:\\Music\\A & B.mp3"].grid().unwrap();
+        let period = 60.0 / 128.0;
+        assert!((g.beats[1] - g.beats[0] - period).abs() < 1e-6, "beats one stored period apart");
+        assert!(g.beats.iter().any(|b| (b - 0.1).abs() < 1e-6), "a beat sits on the stored phase");
+    }
+
+    #[test]
+    fn variable_beatgrid_interpolates() {
+        let beats = parse_grid("9813[1.0:2,0.5][2.0:1,0.5][2.5:0]");
+        assert_eq!(beats.len(), 4);
+        for (b, want) in beats.iter().zip([1.0, 1.5, 2.0, 2.5]) { assert!((b - want).abs() < 1e-9, "{beats:?}"); }
+    }
+
     /// Runs over a real database.xml when SPECTREDECK_VDJ_DB points at one.
     #[test]
     fn reads_a_real_library() {
@@ -288,8 +353,9 @@ mod tests {
         let cues = v.all_cues().unwrap();
         let marks: usize = cues.values().map(|m| m.len()).sum();
         let no_bpm = rows.iter().filter(|r| r.bpm <= 0.0).count();
+        let gridded = rows.iter().filter(|r| v.prepare(r).unwrap().grid.is_some()).count();
         let bad_slot = cues.values().flatten().filter(|m| m.slot.map_or(false, |s| s >= HOTS)).count();
-        eprintln!("{} tracks, {} with cues, {marks} marks, {no_bpm} without bpm", rows.len(), cues.len());
+        eprintln!("{} tracks, {} with cues, {marks} marks, {no_bpm} without bpm, {gridded} with a beatgrid", rows.len(), cues.len());
         assert!(!rows.is_empty() && bad_slot == 0);
     }
 
