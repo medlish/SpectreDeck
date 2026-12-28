@@ -30,3 +30,4 @@ pub mod record;
 pub mod screens;
 pub mod stretch;
 pub mod thumbs;
+pub mod vdj;

@@ -30,6 +30,33 @@ pub struct Row {
 #[derive(Clone, Debug)]
 pub struct Mark { pub slot: Option<usize>, pub start: f64, pub rgb: [u8; 3], pub name: String }
 
+/// A read-only music library SpectreDeck can browse and load from. rekordbox and
+/// VirtualDJ each implement it; a new program is a new file, not a change here.
+pub trait Source {
+    /// The folder/playlist tree.
+    fn playlists(&self) -> Result<Vec<Playlist>>;
+    /// Rows of one playlist, or the whole collection when `None`.
+    fn tracks(&self, playlist: Option<&str>) -> Result<Vec<Row>>;
+    /// Every track's cues, for the marks under each row in the list.
+    fn all_cues(&self) -> Result<std::collections::HashMap<String, Vec<Mark>>>;
+    /// Everything needed to load a track, except the slow decoding.
+    fn prepare(&self, row: &Row) -> Result<Job>;
+    /// Where the browser thumbnail for a row's waveform and artwork come from.
+    fn thumb(&self, row: &Row) -> (crate::thumbs::WaveSrc, Option<PathBuf>);
+}
+
+/// Open whichever library a file is: rekordbox's encrypted SQLite `master.db`, or a
+/// VirtualDJ `database.xml`. The picker in Preferences takes either; we tell them
+/// apart by content, because an XML file begins with `<` and the SQLite one does not.
+pub fn open(path: &Path, key: &str) -> Result<Box<dyn Source>> {
+    use std::io::Read;
+    let mut head = [0u8; 8];
+    std::fs::File::open(path).with_context(|| format!("Cannot open {}", path.display()))?.read(&mut head).ok();
+    let start = head.as_slice().strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(head.as_slice());
+    if start.first() == Some(&b'<') { Ok(Box::new(crate::vdj::Vdj::open(path)?)) }
+    else { Ok(Box::new(Library::open(path, key)?)) }
+}
+
 pub struct Library { db: Connection, share: PathBuf }
 
 pub fn default_db() -> PathBuf {
@@ -119,8 +146,34 @@ impl Library {
     }
 }
 
+/// The rekordbox library as a `Source`. The methods above are left exactly as they
+/// were and tested on real gear; this only exposes them through the shared trait.
+impl Source for Library {
+    fn playlists(&self) -> Result<Vec<Playlist>> { Library::playlists(self) }
+    fn tracks(&self, playlist: Option<&str>) -> Result<Vec<Row>> { Library::tracks(self, playlist) }
+    fn all_cues(&self) -> Result<std::collections::HashMap<String, Vec<Mark>>> { Library::all_cues(self) }
+    fn prepare(&self, row: &Row) -> Result<Job> { Library::prepare(self, row) }
+    fn thumb(&self, row: &Row) -> (crate::thumbs::WaveSrc, Option<PathBuf>) {
+        use crate::thumbs::WaveSrc;
+        // rekordbox's analysis file holds the waveform; a track without one (rare) falls
+        // back to the audio, the same path VirtualDJ and dropped files take.
+        let wave = match self.shared(&row.anlz) {
+            Some(p) => WaveSrc::Ext(p),
+            None if !row.path.is_empty() => WaveSrc::Audio(PathBuf::from(&row.path)),
+            None => WaveSrc::None,
+        };
+        (wave, self.shared(&row.image))
+    }
+}
+
 pub struct Job { pub row: Row, pub dat: Option<PathBuf>, pub grid: Option<Grid>, hot: [Option<HotCue>; HOTS], memory: Vec<Mem>, names: [String; HOTS], art: Option<PathBuf> }
 impl Job {
+    /// A load whose cues and grid are already known and that has no rekordbox
+    /// analysis file (VirtualDJ). The grid and cues are shifted for decoder padding
+    /// in `run`, the same as rekordbox's.
+    pub fn with(row: Row, grid: Option<Grid>, hot: [Option<HotCue>; HOTS], memory: Vec<Mem>, names: [String; HOTS]) -> Self {
+        Job { row, dat: None, grid, hot, memory, names, art: None }
+    }
     pub fn for_file(p: &Path) -> Self {
         let title = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         Job { row: Row { title, path: p.to_string_lossy().into_owned(), ..Default::default() }, dat: None, grid: None, hot: [None; HOTS], memory: vec![], names: Default::default(), art: None }
@@ -135,6 +188,8 @@ impl Job {
         let bytes: Arc<[u8]> = std::fs::read(p)?.into();
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let mut t = decode::build(bytes, &ext, TrackMeta { title: self.row.title, artist: self.row.artist, key: self.row.key, bpm: self.row.bpm, hot: self.hot, memory: self.memory, names: self.names, ..Default::default() })?;
+        // VirtualDJ (and any source that knows the tempo but ships no analysis file).
+        let auto_grid = self.grid.is_none() && self.dat.is_none() && self.row.bpm > 0.0;
         if let Some(g) = self.grid { t.meta.grid = g; }
         t.meta.art = self.art.and_then(|p| std::fs::read(p).ok()).and_then(|b| crate::thumbs::jpeg(&b)).unwrap_or_default();
         if let Some(dat) = self.dat {
@@ -150,6 +205,11 @@ impl Job {
                 for h in t.meta.hot.iter_mut().flatten() { h.start += off; if let Some(e) = &mut h.end { *e += off; } }
                 for m in &mut t.meta.memory { m.start += off; if let Some(e) = &mut m.end { *e += off; } }
             }
+        } else if auto_grid {
+            // VirtualDJ gives the tempo but not where the downbeat sits, so take the phase
+            // from our own onset detection and lay a steady grid from the BPM.
+            let len = (t.audio.len() / 2) as f64 / t.rate;
+            t.meta.grid = Grid::constant(self.row.bpm, decode::beat_phase(&t.onsets, 60.0 / self.row.bpm), len);
         }
         t.fine = decode::fine(&t.audio, t.rate, &t.wave, t.wave_off);
         Ok(t)

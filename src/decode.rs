@@ -99,6 +99,21 @@ pub fn decode(bytes: Arc<[u8]>, ext: &str) -> Result<(Vec<f32>, f64)> {
 
 /// A colour waveform for files rekordbox has not analysed: bass red, mids
 /// green, highs blue, in the proportions rekordbox uses.
+/// The downbeat phase, in seconds within `[0, period)`, that best lines a steady
+/// grid of the given beat `period` up with these onset times. Used when a source
+/// knows the tempo but not where the beats fall (VirtualDJ). It is the circular
+/// mean of each onset's position within a beat, so a few off-beat hits don't sway it.
+pub fn beat_phase(onsets: &[f64], period: f64) -> f64 {
+    if period <= 0.0 || onsets.len() < 4 { return 0.0; }
+    let (mut x, mut y) = (0.0f64, 0.0f64);
+    for &t in onsets {
+        let a = std::f64::consts::TAU * (t / period).rem_euclid(1.0);
+        x += a.cos();
+        y += a.sin();
+    }
+    (y.atan2(x) / std::f64::consts::TAU * period).rem_euclid(period)
+}
+
 pub fn waveform(audio: &[f32], rate: f64) -> Vec<[u8; 4]> {
     let step = rate / WAVE_HZ;
     let n = audio.len() / 2;
@@ -215,6 +230,16 @@ pub fn build(bytes: Arc<[u8]>, ext: &str, meta: TrackMeta) -> Result<Track> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn beat_phase_finds_the_downbeat() {
+        let p = 60.0 / 128.0;
+        // Beats at 0.3 + k·period, with a couple of off-beat onsets that must not sway it.
+        let mut on: Vec<f64> = (0..32).map(|k| 0.3 + k as f64 * p).collect();
+        on.push(1.1); on.push(5.7);
+        let phi = beat_phase(&on, p);
+        assert!((phi - 0.3).abs() < 0.02 || (phi - 0.3 + p).abs() < 0.02, "{phi}");
+        assert_eq!(beat_phase(&[], p), 0.0);
+    }
     #[test]
     fn tags_do_not_change_a_track() {
         let noise: Vec<u8> = (0..20_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();

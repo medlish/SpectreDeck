@@ -8,7 +8,7 @@ use crate::eggs::{self, Egg};
 use crate::files::{Files, Gone};
 use crate::fx;
 use crate::keys::{self, Key as Tone, Style};
-use crate::library::{self, Job, Library, Playlist, Row};
+use crate::library::{self, Job, Playlist, Row, Source};
 use crate::midi::{self, Bind, Pads};
 use crate::model::{Grid, *};
 use crate::net::{self, Phase};
@@ -143,7 +143,7 @@ enum Column { #[default] List, Title, Artist, Bpm, Key, Time }
 
 pub struct App {
     node: Node, set: Settings, args: Args, files: Files,
-    lib: Option<Library>, marks: HashMap<String, Vec<library::Mark>>, lib_error: String, tree: Vec<Playlist>, open_list: Option<String>, rows: Vec<Row>, search: String, shown: Vec<usize>, sel: usize, scroll_to: bool,
+    lib: Option<Box<dyn Source>>, marks: HashMap<String, Vec<library::Mark>>, lib_error: String, tree: Vec<Playlist>, open_list: Option<String>, rows: Vec<Row>, search: String, shown: Vec<usize>, sel: usize, scroll_to: bool,
     /// Browser cursor: in the tree (as with Back) or in the track list.
     in_tree: bool, open_folders: HashSet<String>, tree_sel: usize, tree_scroll: bool,
     sort: (Column, bool), wide: bool, thumbs: Thumbs,
@@ -242,7 +242,7 @@ impl App {
     fn open_library(&mut self) {
         let p = self.args.db.clone().unwrap_or_else(|| if self.set.library.trim().is_empty() { library::default_db() } else { PathBuf::from(self.set.library.trim()) });
         self.lib = None; self.tree.clear(); self.rows.clear(); self.shown.clear(); self.lib_error.clear();
-        match Library::open(&p, &self.set.library_key).and_then(|l| Ok((l.playlists()?, l))) {
+        match library::open(&p, &self.set.library_key).and_then(|l| Ok((l.playlists()?, l))) {
             Ok((t, l)) => { self.tree = t; self.marks = l.all_cues().unwrap_or_default(); *self.node.own.lock() = l.tracks(None).unwrap_or_default().iter().map(|r| net::Own::new(&r.title, &r.artist, r.bpm, &r.path)).collect(); self.lib = Some(l); self.show_list(None); }
             Err(e) => self.lib_error = format!("{e:#}"),
         }
@@ -478,7 +478,7 @@ impl App {
             _ => self.preview(&r, 0.0),
         }
     }
-    fn thumb(&mut self, r: &Row) { let l = &self.lib; self.thumbs.get(&r.id, || match l { Some(l) => (l.shared(&r.anlz), l.shared(&r.image)), None => (None, None) }); }
+    fn thumb(&mut self, r: &Row) { let l = &self.lib; self.thumbs.get(&r.id, || match l { Some(l) => l.thumb(r), None => (crate::thumbs::WaveSrc::None, None) }); }
     /// Everything that helps to find a sound problem from afar. No names, codes or titles.
     fn report(&self, v: &View) -> String {
         use std::sync::atomic::Ordering::Relaxed;
@@ -1556,9 +1556,9 @@ impl App {
         ui.painter().rect_filled(full, 0.0, PANEL);
         if self.lib.is_none() {
             ui.scope_builder(UiBuilder::new().max_rect(full.shrink(18.0)), |ui| {
-                ui.label(RichText::new("No rekordbox library").font(bold(19.0)));
+                ui.label(RichText::new("No library open").font(bold(19.0)));
                 ui.label(RichText::new(&self.lib_error).color(MUTED));
-                ui.label("Drop music files onto a deck, or point SpectreDeck to your master.db file:");
+                ui.label("Drop music files onto a deck, or point SpectreDeck to your rekordbox master.db or VirtualDJ database.xml:");
                 ui.horizontal(|ui| {
                     ui.add(TextEdit::singleline(&mut self.set.library).hint_text(library::default_db().display().to_string()).desired_width(430.0));
                     if library::needs_key() { ui.add(TextEdit::singleline(&mut self.set.library_key).password(true).hint_text("library key").desired_width(200.0)); }

@@ -3,12 +3,31 @@ use crate::anlz;
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use eframe::egui::{Color32, ColorImage, Context, TextureHandle, TextureOptions};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const COLS: usize = 200;
 #[derive(Default, Clone)]
 pub struct Thumb { pub wave: Vec<[u8; 4]>, pub art: Option<TextureHandle> }
-type Job = (String, Option<PathBuf>, Option<PathBuf>);
+
+/// Where a browser row's little waveform comes from. rekordbox ships one in its
+/// `.EXT` analysis file; other sources (VirtualDJ, dropped files) have none, so we
+/// read the audio and make it ourselves.
+pub enum WaveSrc { None, Ext(PathBuf), Audio(PathBuf) }
+type Job = (String, WaveSrc, Option<PathBuf>);
+
+/// A thumbnail waveform straight from the audio. Heavier than reading rekordbox's,
+/// so it is size-capped and only ever runs on this background thread, for rows the
+/// browser actually shows.
+fn audio_wave(p: &Path) -> Vec<[u8; 4]> {
+    let big = std::fs::metadata(p).map_or(true, |m| !m.is_file() || m.len() > 100 * 1024 * 1024);
+    if big { return vec![]; }
+    let Ok(bytes) = std::fs::read(p) else { return vec![] };
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match crate::decode::decode(bytes.into(), &ext) {
+        Ok((audio, rate)) => shrink(&crate::decode::waveform(&audio, rate), COLS),
+        Err(_) => vec![],
+    }
+}
 type Done = (String, Vec<[u8; 4]>, Option<ColorImage>);
 
 pub struct Thumbs { ask: Sender<Job>, done: Receiver<Done>, have: HashMap<String, Option<Thumb>> }
@@ -27,8 +46,12 @@ impl Thumbs {
         let (ask, jobs) = unbounded::<Job>();
         let (tx, done) = unbounded();
         let ctx = ctx.clone();
-        let _ = std::thread::Builder::new().name("thumbs".into()).spawn(move || while let Ok((id, ext, art)) = jobs.recv() {
-            let wave = ext.and_then(|p| std::fs::read(p.with_extension("EXT")).ok()).and_then(|b| anlz::wave_columns(&b)).map(|c| shrink(&c.into_iter().map(anlz::column).collect::<Vec<_>>(), COLS)).unwrap_or_default();
+        let _ = std::thread::Builder::new().name("thumbs".into()).spawn(move || while let Ok((id, src, art)) = jobs.recv() {
+            let wave = match src {
+                WaveSrc::Ext(p) => std::fs::read(p.with_extension("EXT")).ok().and_then(|b| anlz::wave_columns(&b)).map(|c| shrink(&c.into_iter().map(anlz::column).collect::<Vec<_>>(), COLS)).unwrap_or_default(),
+                WaveSrc::Audio(p) => audio_wave(&p),
+                WaveSrc::None => vec![],
+            };
             let art = art.and_then(|p| std::fs::read(p).ok()).filter(|b| b.len() < 20_000_000).and_then(|b| image::load_from_memory(&b).ok()).map(|i| {
                 let i = i.resize_to_fill(96, 96, image::imageops::FilterType::Triangle).to_rgba8();
                 ColorImage::from_rgba_unmultiplied([96, 96], &i)
@@ -45,12 +68,12 @@ impl Thumbs {
         }
     }
     /// The thumbnail if it is ready; otherwise fetches it for later.
-    pub fn get(&mut self, id: &str, files: impl FnOnce() -> (Option<PathBuf>, Option<PathBuf>)) -> Option<&Thumb> {
+    pub fn get(&mut self, id: &str, files: impl FnOnce() -> (WaveSrc, Option<PathBuf>)) -> Option<&Thumb> {
         if !self.have.contains_key(id) {
             if self.have.len() > 6000 { self.have.clear(); }
             self.have.insert(id.into(), None);
-            let (e, a) = files();
-            let _ = self.ask.send((id.into(), e, a));
+            let (wave, art) = files();
+            let _ = self.ask.send((id.into(), wave, art));
         }
         self.have.get(id).and_then(|t| t.as_ref())
     }

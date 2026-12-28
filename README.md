@@ -41,7 +41,7 @@ Have you tried one that isn't marked as tested, or do you want to help us add yo
 
 1. Download the newest zip from [Releases](https://github.com/medlish/SpectreDeck/releases), unpack it and start `SpectreDeck.exe` on both computers. Windows may warn that the publisher is unknown, because the program is not signed.
 2. One DJ clicks **Start a session** and sends the invite code to the other, who clicks **Join a session**.
-3. Load tracks from your rekordbox library, or drop music files onto a deck. The other DJ receives each track automatically, or uses their own copy if they have the same one.
+3. Load tracks from your rekordbox or VirtualDJ library, or drop music files onto a deck. The other DJ receives each track automatically, or uses their own copy if they have the same one.
 
 In a session, blue is you and lilac is the other DJ, unless you choose other colours (Preferences, General). Every control shows the colour of whoever moved it last. Whatever the other DJ does pops up in large letters on that deck's waveform and lights up on the control itself; a nudge shows as arrows running along the platter. You also see which track they have selected and which channels they listen to (Preferences, General: what you share, and an example).
 

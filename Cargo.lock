@@ -4259,7 +4259,7 @@ dependencies = [
 
 [[package]]
 name = "spectredeck"
-version = "0.12.6"
+version = "0.12.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4286,6 +4286,7 @@ dependencies = [
  "wasapi",
  "windows-sys 0.61.2",
  "winresource",
+ "xml-rs",
 ]
 
 [[package]]

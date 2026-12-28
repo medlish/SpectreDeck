@@ -24,6 +24,8 @@ Do this a day before you play, not five minutes before.
 
 Your rekordbox library is only read, never changed. Hot cues and memory cues you set in SpectreDeck are not saved to rekordbox.
 
+**VirtualDJ instead of rekordbox.** Point SpectreDeck at your VirtualDJ `database.xml` (under `Documents\VirtualDJ` or `AppData\Local\VirtualDJ`) in place of rekordbox's `master.db`, and it reads your VirtualDJ tracks, hot cues, loops and playlists the same way. It is only read, never changed, and needs no key. The track waveforms are drawn from the audio, so they look a little different from rekordbox's colouring but sit on the beat the same.
+
 ## Play together
 
 **One of you opens the session**
@@ -114,7 +116,7 @@ If it stays on the relay, try these in order:
 | Crackling, dull or broken sound | Look at "Interruptions" under Preferences, Audio. If the number grows, raise the buffer to 5 or 10 ms. Plug the controller straight into the PC, not into a hub, and use the laptop's charger |
 | Sound but no CUE with an ASIO driver | Choose the Headphones output under Preferences, Audio. The DDJ-FLX6 and FLX4 work best without ASIO: take the normal entry with their name and Exclusive mode |
 | Nothing in the headphones | Under Preferences, Audio choose the controller itself as sound device (the DDJ-FLX6 and FLX4 have no ASIO entry: take the normal one with their name) and switch on **Exclusive mode**. "Headphone output found" must appear below. Then press CUE on a channel, turn HEADPHONES MIX to CUE and raise HEADPHONES LEVEL |
-| "No rekordbox library" | Start rekordbox once on this PC, or point SpectreDeck to your `master.db` |
+| "No library open" | Start rekordbox once on this PC and point SpectreDeck to your `master.db`, or to a VirtualDJ `database.xml` |
 | A track has an orange "!" | Its file is missing. Connect the USB stick or drive it is on. If you moved the file, relocate it in rekordbox and open the playlist again |
 | "That invite code is not complete" | Copy the code again with the button and paste all of it |
 | "The other DJ could not be reached" | Is their session still open? Is it the newest code? Do you both have the same version? |
