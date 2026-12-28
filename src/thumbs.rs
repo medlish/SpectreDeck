@@ -15,18 +15,19 @@ pub struct Thumb { pub wave: Vec<[u8; 4]>, pub art: Option<TextureHandle> }
 pub enum WaveSrc { None, Ext(PathBuf), Audio(PathBuf) }
 type Job = (String, WaveSrc, Option<PathBuf>);
 
-/// A thumbnail waveform straight from the audio. Heavier than reading rekordbox's,
+/// A thumbnail waveform straight from the audio; tempo and beat grid are measured on
+/// the way and kept (see `analysis`). Heavier than reading rekordbox's,
 /// so it is size-capped and only ever runs on this background thread, for rows the
 /// browser actually shows.
 fn audio_wave(p: &Path) -> Vec<[u8; 4]> {
+    if let Some(f) = crate::analysis::known(p) { return f.wave(); }
     let big = std::fs::metadata(p).map_or(true, |m| !m.is_file() || m.len() > 100 * 1024 * 1024);
     if big { return vec![]; }
     let Ok(bytes) = std::fs::read(p) else { return vec![] };
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    match crate::decode::decode(bytes.into(), &ext) {
-        Ok((audio, rate)) => shrink(&crate::decode::waveform(&audio, rate), COLS),
-        Err(_) => vec![],
-    }
+    // One odd file must not end the thread that makes all the others.
+    let made = std::panic::catch_unwind(|| crate::decode::decode(bytes.into(), &ext).map(|(audio, rate)| crate::analysis::of(p, &audio, rate).wave()));
+    made.ok().and_then(|r| r.ok()).unwrap_or_default()
 }
 type Done = (String, Vec<[u8; 4]>, Option<ColorImage>);
 
@@ -61,11 +62,14 @@ impl Thumbs {
         });
         Self { ask, done, have: HashMap::new() }
     }
-    pub fn poll(&mut self, ctx: &Context) {
+    /// Take in what is ready. True if there was something.
+    pub fn poll(&mut self, ctx: &Context) -> bool {
+        let new = !self.done.is_empty();
         while let Ok((id, wave, art)) = self.done.try_recv() {
             let art = art.map(|i| ctx.load_texture(format!("art-{id}"), i, TextureOptions::LINEAR));
             self.have.insert(id, Some(Thumb { wave, art }));
         }
+        new
     }
     /// The thumbnail if it is ready; otherwise fetches it for later.
     pub fn get(&mut self, id: &str, files: impl FnOnce() -> (WaveSrc, Option<PathBuf>)) -> Option<&Thumb> {

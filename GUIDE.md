@@ -26,6 +26,8 @@ Your rekordbox library is only read, never changed. Hot cues and memory cues you
 
 **VirtualDJ instead of rekordbox.** Point SpectreDeck at your VirtualDJ `database.xml` (under `Documents\VirtualDJ` or `AppData\Local\VirtualDJ`) in place of rekordbox's `master.db`, and it reads your VirtualDJ tracks, hot cues, loops and playlists the same way. It is only read, never changed, and needs no key. The track waveforms are drawn from the audio, so they look a little different from rekordbox's colouring but sit on the beat the same.
 
+**Tracks without a beat grid.** Files you drop onto a deck, and tracks your library has not analysed, are measured by SpectreDeck itself: tempo, beats and the first beat of the bar. The first load takes about half a second longer. In the track list, missing tempos fill in as you scroll. Results are kept in SpectreDeck's own file, `%APPDATA%\SpectreDeck\analysis.jsonl`, never in your rekordbox or VirtualDJ library; delete that file to have everything measured again. A grid from your library always comes first. Compared with rekordbox on 95 songs, the tempo agreed on 94 and the beats on about 9 in 10. When it is wrong, the grid mostly sits on the off-beat, so give a new track a quick look before you use Sync. It expects one steady tempo, so live-played music that drifts will not fit.
+
 ## Play together
 
 **One of you opens the session**

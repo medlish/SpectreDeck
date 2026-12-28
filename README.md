@@ -8,6 +8,7 @@ New here? The [guide](GUIDE.md) covers setting up, opening and joining a session
 
 - Two DJs, four shared decks, one shared mixer. Each DJ plays on their own controller and hears the full mix at home. No audio is streamed: both computers play the same files in step.
 - Reads your rekordbox 6 or 7 library: playlists, beat grids, hot cues, memory cues, waveforms and artwork. It never writes to it.
+- Measures tempo and beat grid itself for tracks without one, such as files dropped onto a deck or not yet analysed in VirtualDJ.
 - Sync, quantize, Master Tempo, key shift, loops, beat jump, instant doubles, 14 Beat FX and 6 Sound Color FX.
 - Track preview in the headphones, separate headphone cue for each DJ.
 - Records the master as FLAC.
@@ -141,6 +142,8 @@ All traffic is encrypted end to end between the two computers (QUIC with TLS 1.3
 | `src/midi.rs` | Controller profiles, lights, assigning controls |
 | `src/net.rs` | Encrypted peer-to-peer connection (iroh), clock, track transfer |
 | `src/keys.rs` | Musical keys: how they are written and which go together |
+| `src/beats.rs` | Our own tempo and beat grid detection |
+| `src/analysis.rs` | Keeps what it found in `%APPDATA%\SpectreDeck\analysis.jsonl` |
 | `src/library.rs`, `src/anlz.rs` | rekordbox database, beat grids, cues. Ported from RekordBoss, read-only |
 | `src/node.rs` | Threads and wiring |
 | `src/thumbs.rs` | Artwork and small waveforms for the track list |

@@ -1,7 +1,7 @@
 //! Read-only access to the rekordbox library. Ported from RekordBoss
 //! (Database.cs, PlaylistRepository.cs, CuePoint.cs, CueColorPalette.cs).
 //! SpectreDeck never writes to rekordbox's files.
-use crate::{anlz, decode, model::*};
+use crate::{anlz, beats, decode, model::*};
 use anyhow::{bail, Context, Result};
 use base64::Engine as _;
 use rusqlite::{Connection, OpenFlags};
@@ -188,8 +188,6 @@ impl Job {
         let bytes: Arc<[u8]> = std::fs::read(p)?.into();
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let mut t = decode::build(bytes, &ext, TrackMeta { title: self.row.title, artist: self.row.artist, key: self.row.key, bpm: self.row.bpm, hot: self.hot, memory: self.memory, names: self.names, ..Default::default() })?;
-        // VirtualDJ (and any source that knows the tempo but ships no analysis file).
-        let auto_grid = self.grid.is_none() && self.dat.is_none() && self.row.bpm > 0.0;
         if let Some(g) = self.grid { t.meta.grid = g; }
         t.meta.art = self.art.and_then(|p| std::fs::read(p).ok()).and_then(|b| crate::thumbs::jpeg(&b)).unwrap_or_default();
         if let Some(dat) = self.dat {
@@ -205,15 +203,22 @@ impl Job {
                 for h in t.meta.hot.iter_mut().flatten() { h.start += off; if let Some(e) = &mut h.end { *e += off; } }
                 for m in &mut t.meta.memory { m.start += off; if let Some(e) = &mut m.end { *e += off; } }
             }
-        } else if auto_grid {
-            // VirtualDJ gives the tempo but not where the downbeat sits, so take the phase
-            // from our own onset detection and lay a steady grid from the BPM.
-            let len = (t.audio.len() / 2) as f64 / t.rate;
-            t.meta.grid = Grid::constant(self.row.bpm, decode::beat_phase(&t.onsets, 60.0 / self.row.bpm), len);
         }
+        if t.meta.grid.is_empty() { measure(&mut t, p); }
         t.fine = decode::fine(&t.audio, t.rate, &t.wave, t.wave_off);
         Ok(t)
     }
+}
+
+/// A grid of our own, for a track that comes without one. If its library knows at
+/// least the tempo, that is kept.
+fn measure(t: &mut Track, p: &Path) {
+    let own = crate::analysis::of(p, &t.audio, t.rate);
+    let known = t.meta.bpm > 0.0;
+    t.meta.grid = if known && (own.bpm / t.meta.bpm - 1.0).abs() > 0.0005 {
+        beats::at(&beats::Envelope::of(&t.audio, t.rate), t.meta.bpm).unwrap_or_default()
+    } else { own.grid(t.len_s()) };
+    if !known { t.meta.bpm = own.bpm; }
 }
 
 /// The padding at the start of a file, see `measure_offset`. Files without loss

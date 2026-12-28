@@ -200,6 +200,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext, args: Args) -> Self {
         style(&cc.egui_ctx);
         let mut set = Settings::load();
+        if let Some(p) = settings_path() { crate::analysis::open(p.with_file_name("analysis.jsonl")); }
         if let Some(n) = &args.name { set.name = n.clone(); }
         let node = Node::start(set.audio.clone(), set.controls.clone(), set.turns.clone(), set.rb_midi, true);
         *node.name.lock() = set.name.clone();
@@ -280,7 +281,7 @@ impl App {
     }
     fn show_list(&mut self, id: Option<String>) {
         if let Some(l) = &self.lib {
-            match l.tracks(id.as_deref()) { Ok(r) => self.rows = r, Err(e) => self.say(format!("{e:#}")) }
+            match l.tracks(id.as_deref()) { Ok(r) => { self.rows = r; self.own_tempos(); } Err(e) => self.say(format!("{e:#}")) }
         }
         self.files.check(self.rows.iter().map(|r| r.path.clone()).collect());
         self.open_list = id; self.sel = 0; self.scroll_to = true; self.sort = (Column::List, true);
@@ -478,6 +479,8 @@ impl App {
             _ => self.preview(&r, 0.0),
         }
     }
+    /// Tempos we measured, for tracks whose library has none.
+    fn own_tempos(&mut self) { for r in self.rows.iter_mut().filter(|r| r.bpm <= 0.0) { if let Some(b) = crate::analysis::bpm(&r.path) { r.bpm = b; } } }
     fn thumb(&mut self, r: &Row) { let l = &self.lib; self.thumbs.get(&r.id, || match l { Some(l) => l.thumb(r), None => (crate::thumbs::WaveSrc::None, None) }); }
     /// Everything that helps to find a sound problem from afar. No names, codes or titles.
     fn report(&self, v: &View) -> String {
@@ -968,7 +971,7 @@ impl eframe::App for App {
                 UiEvent::Egg(d, e) => self.surprise(ctx, d, e),
             }
         }
-        self.thumbs.poll(ctx);
+        if self.thumbs.poll(ctx) { self.own_tempos(); }
         let mut v = self.node.view.lock().clone();
         if let Some(e) = self.example.map(|t| t.elapsed().as_secs_f64()) {
             if v.connected || e > partner::EXAMPLE { self.example = None; } else { v.seen = partner::example(e, self.node.clock.session()); }
