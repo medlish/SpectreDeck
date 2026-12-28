@@ -134,11 +134,9 @@ The XDJ-700 can play one deck. The mix still comes from another controller or fr
 3. Under **Preferences, Controller, XDJ or CDJ player** choose the deck it plays. Beside another controller it starts on deck 3. (Over MIDI the player doesn't pass on the deck you pick on its own screen.)
 4. In SpectreDeck, keep your other controller as the sound device. For deck 3 or 4, switch on **4 decks**.
 
-Turn the selector to browse, press it to load. Touch **PERFORM** at the top right of the player's screen for hot cues, beat loops and memory cues. The player's screen shows nothing from SpectreDeck. SpectreDeck does send the lights of its deck over MIDI, but we don't know yet whether the player takes them.
+Turn the selector to browse, press it to load. Touch **PERFORM** at the top right of the player's screen for hot cues, beat loops and memory cues. The player's screen shows nothing from SpectreDeck, and its buttons stay unlit, because SpectreDeck sends nothing to the player.
 
 **Finer wheel and tempo slider (HID)**, under Preferences, Controller, is worth switching on. Over MIDI alone the player reports only the wheel's speed in small steps, and 128 steps of tempo. With this it also reports the exact wheel position and 2000 tempo steps. Leave the player in USB MIDI: the buttons still use that. If scratching moves too far or not far enough, use **Wheel size, Measure**.
-
-**Light test**, below it, sends the player about a minute of test patterns and shows a number for each. Tell us at which numbers a button or the screen lit up. The large waveform can't be shown on an XDJ-700 that controls a computer, not even by rekordbox.
 
 ## Reporting a problem
 

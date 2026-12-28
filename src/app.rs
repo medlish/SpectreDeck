@@ -2009,15 +2009,9 @@ impl App {
                             if d != was { m.decks.insert(n, d); }
                         });
                     }
-                    if ui.checkbox(&mut self.set.player_hid, "Finer wheel and tempo slider (HID)").on_hover_text("Reads the exact wheel position and 2000 tempo steps, besides the player's USB MIDI.").changed() { self.node.players.want.store(self.set.player_hid, Relaxed); crate::log::note(format!("Player over HID: {}", self.set.player_hid)); save = true; }
+                    if ui.checkbox(&mut self.set.player_hid, "Finer wheel and tempo slider (HID)").on_hover_text("Reads the exact wheel position and 2000 tempo steps, besides the player's USB MIDI. SpectreDeck only listens and sends nothing to the player.").changed() { self.node.players.want.store(self.set.player_hid, Relaxed); crate::log::note(format!("Player over HID: {}", self.set.player_hid)); save = true; }
                     if self.set.player_hid {
-                        let text = self.node.players.text.lock().clone();
-                        let works = text.contains("working");
-                        ui.add(Label::new(RichText::new(text).color(MUTED)).wrap());
-                        ui.horizontal(|ui| {
-                            if ui.add_enabled(works, Button::new("Light test")).on_hover_text("Sends the player about a minute of test patterns, to find out which of its lights and displays a computer can reach. Note the numbers at which something lights up. Press again to stop.").clicked() { self.node.players.trial.store(true, Relaxed); }
-                            ui.label(RichText::new(self.node.players.showing.lock().clone()).color(CUE));
-                        });
+                        ui.add(Label::new(RichText::new(self.node.players.text.lock().clone()).color(MUTED)).wrap());
                     }
                 });
                 ui.end_row();

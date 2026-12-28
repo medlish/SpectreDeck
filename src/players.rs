@@ -1,8 +1,8 @@
 //! Pioneer's single players over HID, their other way of talking to a computer.
 //! It is finer than their MIDI: exact wheel positions and 2000 tempo steps.
 //!
-//! This listens. It writes to the player only while you run the light test, and does
-//! not answer when one asks the computer to sign in as licensed software; it only says so.
+//! This only ever listens. It writes nothing to the player and does not answer
+//! when one asks the computer to sign in as licensed software; it only says so.
 //!
 //! Two layouts are known. Reports of 20 bytes: the first CDJ-2000, 900 and 850,
 //! worked out by Ilkka Tuohela and Sean M. Pappalardo for Mixxx; an XDJ-700 sends
@@ -19,60 +19,17 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-pub struct Players { pub want: AtomicBool, pub text: Mutex<String>, /** The light test: asked for, and what it shows now. */ pub trial: AtomicBool, pub showing: Mutex<String> }
+pub struct Players { pub want: AtomicBool, pub text: Mutex<String> }
 
 /// Steps per turn of the wheel: the older layout (Mixxx), and the CDJ-2000NXS2.
 const OLD_STEPS: f64 = 6144.0;
-const STEPS: f64 = 9728.0;
-/// An XDJ-700's, measured once by hand over five turns.
+/// An XDJ-700's, measured once by hand over five turns. The CDJ-2000 layout's
+/// generic default (`OLD_STEPS`) sits too low for it.
 #[cfg_attr(not(windows), allow(dead_code))]
 const XDJ_700_STEPS: f64 = 7315.0;
+const STEPS: f64 = 9728.0;
 const OLD: usize = 20;
 const INPUT: u8 = 0x20;
-
-/// What a unit takes, from its own description: number and size of each output report.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn takes(desc: &[u8]) -> Vec<(u8, usize)> {
-    let (mut out, mut i, mut id, mut size, mut count): (Vec<(u8, usize)>, _, _, _, _) = (vec![], 0, 0u8, 0usize, 0usize);
-    while i < desc.len() {
-        let b = desc[i];
-        // Long items carry their own length and mean nothing to us.
-        if b == 0xFE { i += 3 + desc.get(i + 1).copied().unwrap_or(0) as usize; continue; }
-        let n = [0, 1, 2, 4][(b & 3) as usize];
-        let v = desc.iter().skip(i + 1).take(n).rev().fold(0usize, |a, x| a << 8 | *x as usize);
-        match b & 0xFC {
-            0x74 => size = v,
-            0x84 => id = v as u8,
-            0x94 => count = v,
-            0x90 => match out.iter_mut().find(|o| o.0 == id) { Some(o) => o.1 += size * count, None => out.push((id, size * count)) },
-            _ => {}
-        }
-        i += 1 + n;
-    }
-    out.into_iter().map(|(id, bits)| (id, bits.div_ceil(8))).filter(|o| o.1 > 0).collect()
-}
-/// The light test: what each step says and sends. Nobody has published where these
-/// players keep their lights, so it tries the places others guessed, then one byte
-/// after the other. The numbers are for telling us at which one something lit up.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn trials(size: usize) -> Vec<(String, Vec<u8>)> {
-    let with = |at: usize, v: &[(usize, u8)]| { let mut r = vec![0u8; size]; for (i, v) in v { if let Some(x) = r.get_mut(at + i) { *x = *v; } } r };
-    // There the second byte is the type of a message. We send no type but the one for
-    // lights: with others, players sign in.
-    if size >= NEWER {
-        // As Swiftb0y describes it for the CDJ-2000NXS2.
-        let mut all = vec![("PLAY, CUE and other lights, 12:34, 123.4 BPM".to_string(), with(0, &[(1, LIGHTS), (2, 0xC0), (3, 0xE1), (4, 0x0C), (5, 0xC0), (6, 0x08), (9, 0xA0), (0x0B, 12), (0x0C, 34), (0x0F, 15), (0x15, 123), (0x16, 0x40)]))];
-        all.extend((2..NEWER).map(|i| (format!("byte {i}"), with(0, &[(1, LIGHTS), (i, 0xFF)]))));
-        return all;
-    }
-    // As Mixxx lists them for the first CDJ-2000, without knowing where they start.
-    const OLDER: [(usize, u8); 12] = [(0, 0xF8), (1, 0xC0), (2, 0x0F), (3, 0x54), (8, 12), (9, 34), (11, 0xFF), (12, 0xFF), (13, 0xFF), (14, 3), (16, 0xD2), (17, 0x04)];
-    let mut all: Vec<_> = [4, 3, 0].map(|at| (format!("PLAY, CUE and other lights, 12:34, 123.4 BPM, from byte {at}"), with(at, &OLDER))).into();
-    all.extend((0..size).map(|i| (format!("byte {i}"), with(i, &[(0, 0xFF)]))));
-    all
-}
-const NEWER: usize = 40;
-const LIGHTS: u8 = 0x21;
 
 /// Buttons as (byte, bit).
 fn button(byte: usize, bit: u8, d: usize, delete: bool) -> Option<Action> {
@@ -206,13 +163,6 @@ fn ours(product: &str) -> bool { let p = product.to_uppercase(); p.contains("CDJ
 #[cfg(not(windows))]
 pub fn start(_: std::sync::Arc<Players>, _: crate::midi::MidiShared, _: crossbeam_channel::Sender<Input>) {}
 #[cfg(windows)]
-type Open = (String, hidapi::HidDevice, Reader, Watch, Option<(u8, usize)>);
-/// Everything off.
-#[cfg(windows)]
-fn dark(open: &[Open]) { for o in open { if let Some((id, size)) = o.4 { let mut r = vec![0u8; size + 1]; r[0] = id; if size >= NEWER { r[2] = LIGHTS; } let _ = o.1.write(&r); } } }
-#[cfg(windows)]
-fn end(p: &Players, open: &[Open], say: &str) { dark(open); crate::log::note(format!("Light test over. {say}")); *p.showing.lock() = say.into(); }
-#[cfg(windows)]
 pub fn start(p: std::sync::Arc<Players>, midi: crate::midi::MidiShared, send: crossbeam_channel::Sender<Input>) {
     use std::sync::atomic::Ordering::Relaxed;
     let _ = std::thread::Builder::new().name("players".into()).spawn(move || {
@@ -227,16 +177,11 @@ pub fn start(p: std::sync::Arc<Players>, midi: crate::midi::MidiShared, send: cr
             for maker in [0x2B73, 0x08E4] { a.add_devices(maker, 0).ok(); }
             let found: Vec<_> = a.device_list().filter(|i| ours(i.product_string().unwrap_or(""))).cloned().collect();
             if found.is_empty() { say("No XDJ or CDJ found over HID".into()); continue; }
-            let mut open: Vec<Open> = vec![];
+            let mut open = vec![];
             for i in &found {
                 let what = format!("{} {:04X}:{:04X}, connection {}, usage {:04X}/{:04X}", i.product_string().unwrap_or("?").trim(), i.vendor_id(), i.product_id(), i.interface_number(), i.usage_page(), i.usage());
                 match i.open_device(a) {
-                    Ok(d) => { crate::log::note(format!("HID player: listening to {what}")); let _ = d.set_blocking_mode(false); 
-                        let mut b = [0u8; 4096];
-                        let takes = d.get_report_descriptor(&mut b).map(|n| takes(&b[..n])).unwrap_or_default();
-                        crate::log::note(format!("HID player: takes (report, bytes) {takes:?}"));
-                        open.push((i.product_string().unwrap_or("?").trim().to_string(), d, Reader::default(), Watch::default(), takes.first().copied()));
-                    }
+                    Ok(d) => { crate::log::note(format!("HID player: listening to {what}")); let _ = d.set_blocking_mode(false); open.push((i.product_string().unwrap_or("?").trim().to_string(), d, Reader::default(), Watch::default())); }
                     Err(e) => crate::log::note(format!("HID player: {what} could not be opened: {e}")),
                 }
             }
@@ -247,30 +192,9 @@ pub fn start(p: std::sync::Arc<Players>, midi: crate::midi::MidiShared, send: cr
             let mut look = Instant::now();
             // Presses that MIDI did not tell about, and the slider's direction, learned from MIDI.
             let (mut quiet, said, mut flip) = (0, midi.lock().said.count, None);
-            // Light test: the step, whether it shows something or the dark between, and until when.
-            let mut test: Option<(usize, bool, Instant)> = None;
-            p.trial.store(false, Relaxed);
             'listen: while p.want.load(Relaxed) {
-                if p.trial.swap(false, Relaxed) { test = if test.is_some() { end(&p, &open, "Stopped"); None } else { Some((0, false, Instant::now())) }; }
-                if let Some((n, lit, until)) = test { if Instant::now() >= until {
-                    if lit { dark(&open); test = Some((n, false, Instant::now() + Duration::from_millis(600))); }
-                    else {
-                        let mut shown = None;
-                        for (name, dev, _, _, takes) in &open {
-                            let Some((id, size)) = *takes else { continue };
-                            let Some((what, r)) = trials(size).into_iter().nth(n) else { continue };
-                            let sent = dev.write(&[&[id][..], &r].concat());
-                            crate::log::note(format!("Light test {}, {name}, {what}: {}", n + 1, match sent { Ok(n) => format!("{n} bytes sent"), Err(e) => format!("refused: {e}") }));
-                            shown = Some(what);
-                        }
-                        test = match shown {
-                            Some(what) => { *p.showing.lock() = format!("Test {}: {what}", n + 1); Some((n + 1, true, Instant::now() + Duration::from_millis(if n < 4 { 3500 } else { 1800 }))) }
-                            None => { end(&p, &open, if n == 0 { "This player takes no lights over HID" } else { "Done. Which numbers lit something?" }); None }
-                        };
-                    }
-                } }
                 let mut idle = true;
-                for (name, dev, reader, watch, _) in &mut open {
+                for (name, dev, reader, watch) in &mut open {
                     let mut b = [0u8; 1024];
                     let n = match dev.read(&mut b) { Ok(n) => n, Err(e) => { say(format!("{name}: connection lost ({e})")); break 'listen; } };
                     if n == 0 { continue; }
@@ -312,8 +236,7 @@ pub fn start(p: std::sync::Arc<Players>, midi: crate::midi::MidiShared, send: cr
                 }
             }
             midi.lock().hid = false;
-            if test.is_some() { end(&p, &open, ""); }
-            for (_, _, r, _, _) in &mut open { for i in r.release() { let _ = send.send(i); } }
+            for (_, _, r, _) in &mut open { for i in r.release() { let _ = send.send(i); } }
         }
     });
 }
@@ -404,24 +327,6 @@ mod tests {
         (r[16], r[17], r[6]) = (0x68, 1, 0);
         assert!(see(&r, false, false).is_empty());
         for (a, b) in [("XDJ-700 HID", "2- XDJ-700 MIDI"), ("PIONEER CDJ-2000", "CDJ-2000 MIDI")] { assert_eq!(model(a), model(b)); }
-    }
-    #[test]
-    fn a_unit_says_what_it_takes() {
-        // Vendor page, 20 bytes in, 24 out.
-        let plain = [0x06, 0xA0, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x09, 0x02, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x14, 0x81, 0x02, 0x09, 0x03, 0x95, 0x18, 0x91, 0x02, 0xC0];
-        assert_eq!(takes(&plain), [(0, 24)]);
-        assert_eq!(takes(&plain[..20]), [], "some only talk");
-        assert_eq!(takes(&[0x85, 0x01, 0x75, 0x01, 0x95, 0x08, 0x91, 0x02, 0x96, 0x00, 0x02, 0x91, 0x02, 0x85, 0x02, 0x91, 0x02]), [(1, 65), (2, 64)]);
-        assert_eq!(takes(&[0x26]), [], "cut off");
-    }
-    #[test]
-    fn the_light_test_ends_and_never_signs_in() {
-        for size in [1, 16, 24, 39, 40, 64, 512] {
-            let all = trials(size);
-            assert!((4..45).contains(&all.len()), "{size}: {}", all.len());
-            for (what, r) in &all { assert!(r.len() == size && (size < NEWER || r[1] == LIGHTS), "{size}: {what}"); }
-        }
-        assert_eq!((trials(24)[3].0.as_str(), trials(24).last().unwrap().0.as_str()), ("byte 0", "byte 23"));
     }
     #[test]
     fn the_log_stays_short() {
