@@ -213,6 +213,7 @@ impl App {
         node.midi.lock().set_pads(&set.pads);
         node.midi.lock().decks = set.player_decks.iter().filter(|x| *x.1 < DECKS || *x.1 == midi::BY_CHANNEL).map(|x| (x.0.clone(), *x.1)).collect();
         node.players.want.store(set.player_hid, std::sync::atomic::Ordering::Relaxed);
+        crate::log::note(format!("Settings: player over HID {}, jog displays {}, like rekordbox {}, assignments from rekordbox {}", set.player_hid, set.jog_waves, set.jog_rb, set.rb_midi));
         node.screens.want.store(set.jog_waves, std::sync::atomic::Ordering::Relaxed);
         node.screens.rekordbox.store(set.jog_rb, std::sync::atomic::Ordering::Relaxed);
         let mut a = Self {
@@ -505,7 +506,8 @@ impl App {
         let n = self.node.meters.dropouts.load(std::sync::atomic::Ordering::Relaxed);
         if self.gaps.1.elapsed() < Duration::from_secs(10) { return; }
         let new = n.wrapping_sub(self.gaps.0);
-        if new > 0 { crate::log::note(format!("Sound interrupted {new} times in ten seconds, load {:.0}%", self.node.meters.load.load(std::sync::atomic::Ordering::Relaxed) as f32 / 10.0)); }
+        let gap = self.node.meters.gap.swap(0, std::sync::atomic::Ordering::Relaxed);
+        if new > 0 { crate::log::note(format!("Sound interrupted {new} times in ten seconds, at most {gap} ms, load {:.0}%", self.node.meters.load.load(std::sync::atomic::Ordering::Relaxed) as f32 / 10.0)); }
         self.gaps = (n, Instant::now());
         // The first ones come with starting up.
         if new < 4 || self.began.elapsed() < Duration::from_secs(25) || self.warned.map_or(false, |t| t.elapsed() < Duration::from_secs(180)) { return; }
@@ -2007,7 +2009,7 @@ impl App {
                             if d != was { m.decks.insert(n, d); }
                         });
                     }
-                    if ui.checkbox(&mut self.set.player_hid, "Finer wheel and tempo slider (HID)").on_hover_text("Reads the exact wheel position and 2000 tempo steps, besides the player's USB MIDI. SpectreDeck only listens and sends nothing to the player.").changed() { self.node.players.want.store(self.set.player_hid, Relaxed); save = true; }
+                    if ui.checkbox(&mut self.set.player_hid, "Finer wheel and tempo slider (HID)").on_hover_text("Reads the exact wheel position and 2000 tempo steps, besides the player's USB MIDI. SpectreDeck only listens and sends nothing to the player.").changed() { self.node.players.want.store(self.set.player_hid, Relaxed); crate::log::note(format!("Player over HID: {}", self.set.player_hid)); save = true; }
                     if self.set.player_hid {
                         ui.add(Label::new(RichText::new(self.node.players.text.lock().clone()).color(MUTED)).wrap());
                     }

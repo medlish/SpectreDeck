@@ -27,7 +27,7 @@ impl Clock {
 impl Default for Clock { fn default() -> Self { Self::new() } }
 
 #[derive(Default)]
-pub struct Meters { pub level: [AtomicU32; crate::model::DECKS + 1], pub dropouts: AtomicU32, /** Seconds into the previewed track (f32). */ pub preview: AtomicU32, pub load: AtomicU32, /** Frames per second of the running engine. */ pub rate: AtomicU32 }
+pub struct Meters { pub level: [AtomicU32; crate::model::DECKS + 1], pub dropouts: AtomicU32, /** The longest of them since last asked, in milliseconds. */ pub gap: AtomicU32, /** Seconds into the previewed track (f32). */ pub preview: AtomicU32, pub load: AtomicU32, /** Frames per second of the running engine. */ pub rate: AtomicU32 }
 
 #[derive(Clone, Debug, Default)]
 pub struct AudioInfo { /** ASIO: names of all outputs, and the pairs in use. */ pub outs: Vec<String>, pub pair: (i32, i32), pub text: String, pub error: Option<String>, pub block_s: f64, pub latency_ms: f64, pub headphones: bool, pub asio: bool, pub reopen: bool }
@@ -117,7 +117,7 @@ impl Rt {
                 self.next = Some(t + std::f64::consts::SQRT_2 * w * e + n * self.dt);
                 t
             }
-            Some(_) => { self.meters.dropouts.fetch_add(1, Relaxed); self.dt = self.nominal; self.next = Some(now + period); now }
+            Some(t) => { self.meters.dropouts.fetch_add(1, Relaxed); self.meters.gap.fetch_max(((now - t).abs() * 1000.0) as u32, Relaxed); self.dt = self.nominal; self.next = Some(now + period); now }
             None => { self.next = Some(now + period); now }
         };
         let end = self.next.unwrap();

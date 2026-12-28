@@ -609,15 +609,15 @@ impl Core {
         let waited = !p.engaged;
         // Sometimes the tempo lies outside the range, after choosing a smaller one. The
         // slider can't get there, so its end on that side is where it catches.
-        let mut beyond = None;
+        let mut beyond = false;
         if !p.engaged {
             if crossed || (v - cur).abs() < near { p.engaged = true; }
-            else if matches!(a, Action::Tempo(_)) && cur.abs() > 1.0 && v * cur.signum() >= EDGE { p.engaged = true; beyond = Some(1.0); }
+            else if matches!(a, Action::Tempo(_)) && cur.abs() > 1.0 && v * cur.signum() >= EDGE { p.engaged = true; beyond = true; }
         }
         let engaged = p.engaged;
         if let Action::Tempo(d) = a {
-            if beyond.is_some() { self.beyond[d] = Some(self.decks[d].tempo); }
-            else if !engaged { self.beyond[d] = None; }
+            // Every new catch starts afresh, however an earlier one ended.
+            if waited { self.beyond[d] = beyond.then_some(self.decks[d].tempo); }
         }
         let moved = (v - *self.still.entry(pick_key(a)).or_insert(v)).abs() > 0.012;
         if moved || !waited { self.still.insert(pick_key(a), v); }
@@ -753,6 +753,7 @@ impl Core {
                     let last = self.pick.get(&pick_key(Action::Tempo(before))).and_then(|p| p.last);
                     let near = last.map_or(false, |l| (l - self.value_of(Action::Tempo(d))).abs() < 0.01);
                     self.pick.insert(pick_key(Action::Tempo(d)), Pick { last, engaged: near });
+                    self.beyond[d] = None;
                     if self.jog[before].touched { self.act(Action::JogTouch(before), 0.0, now); }
                 }
                 return;

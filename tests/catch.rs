@@ -419,6 +419,28 @@ fn a_tempo_beyond_the_range_is_caught_at_the_end() {
 }
 
 #[test]
+fn a_tempo_let_go_on_its_way_back_does_not_jump() {
+    let mut t = Two::new();
+    for d in [0, 2] { let (x, now) = (tr(30 + d as u64, 124.0), t.1); t.0[0].input(Input::Loaded(d, x.clone()), now); t.0[1].input(Input::Arrived(x), now); t.settle(); }
+    for _ in 0..4 { if (t.0[0].decks[0].range - 0.10).abs() > 0.001 { t.act(0, Action::TempoRange(0), 1.0); } }
+    for v in [0.0, 0.4, 0.8] { t.hw(0, Action::Tempo(0), v); }
+    for _ in 0..3 { t.act(0, Action::TempoRange(0), 1.0); }
+    // Caught at the end and most of the way back, then a look at deck 3 and over again.
+    for v in [1.0, 0.9, 0.83] { t.hw(0, Action::Tempo(0), v); }
+    let before = t.0[0].decks[0].tempo;
+    t.act(0, Action::Layer(2), 1.0);
+    t.act(0, Action::Layer(0), 1.0);
+    // A quick push through the value that plays: from here on it is the slider's own.
+    t.hw(0, Action::Tempo(0), 0.9);
+    let now = t.0[0].decks[0].tempo;
+    assert!((now - 1.054).abs() < 1e-9, "{before} to {now}");
+    // The same if the slider was brought to that place on the other deck.
+    for d in [2, 0] { t.act(0, Action::Layer(d), 1.0); if d == 2 { t.hw(0, Action::Tempo(2), 0.9); } }
+    t.hw(0, Action::Tempo(0), 0.91);
+    assert!((t.0[0].decks[0].tempo - 1.0546).abs() < 1e-9);
+}
+
+#[test]
 fn color_fx_off_with_the_second_press() {
     let on = |t: &Two| pick(t.0[0].mix[CFX].v, 8.0);
     // An ordinary button, or the one on screen.

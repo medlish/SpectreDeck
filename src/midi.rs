@@ -554,11 +554,24 @@ fn merged(mut v: Vec<Bind>, custom: &[Bind]) -> Vec<Bind> {
     v
 }
 
+/// Whether we may write to a unit. Single players only ever get listened to.
+fn lit(p: &Profile) -> bool { !p.player && !p.binds.is_empty() }
+/// Unplugged and back within a moment, a unit has its old name again, but the old
+/// connection stays dead. It shows in messages that all fail where they used to pass.
+#[derive(Default)]
+struct Health { worked: bool, failed: u32 }
+impl Health {
+    fn sent(&mut self, ok: bool) { if ok { *self = Self { worked: true, failed: 0 }; } else { self.failed = self.failed.saturating_add(1); } }
+    fn dead(&self) -> bool { self.worked && self.failed >= 12 }
+}
+struct Wire { c: midir::MidiOutputConnection, health: Health }
+impl Wire { fn send(&mut self, m: &[u8]) { let ok = self.c.send(m).is_ok(); self.health.sent(ok); } }
+
 /// Finds controllers, including ones plugged in later, and drives their lights.
 pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, link: Arc<Link>) {
     let run = move || {
         let mut ins: HashMap<String, midir::MidiInputConnection<()>> = HashMap::new();
-        let mut outs: HashMap<String, (Look, Painter, midir::MidiOutputConnection)> = HashMap::new();
+        let mut outs: HashMap<String, (Look, Painter, Wire)> = HashMap::new();
         let mut frame = 0u32;
         let mut refused = std::collections::HashSet::<String>::new();
         // The jog displays: whether they show waveforms, and the last sign of life.
@@ -678,13 +691,14 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                         refused.remove(&name);
                         { let p = profile(&name); crate::log::note(format!("Controller connected: {name}, {} known controls, xdj {}, flx10 {}, {} steps per turn", p.binds.len(), p.xdj, p.flx10, p.steps)); }
                         ins.insert(name.clone(), c);
-                        if let (Ok(mo), false) = (midir::MidiOutput::new("SpectreDeck"), profile(&name).binds.is_empty()) {
+                        if let (Ok(mo), true) = (midir::MidiOutput::new("SpectreDeck"), lit(&profile(&name))) {
                             // Windows numbers inputs and outputs differently ("1- DDJ-FLX4").
                             let stem = |s: &str| s.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ' || c == ':').to_string();
                             let p = mo.ports().into_iter().find(|p| mo.port_name(p).map_or(false, |n| n == name || stem(&n) == stem(&name)));
-                            if let Some(mut c) = p.and_then(|p| mo.connect(&p, "spectredeck-out").ok()) {
+                            if let Some(c) = p.and_then(|p| mo.connect(&p, "spectredeck-out").ok()) {
+                                let mut c = Wire { c, health: Health::default() };
                                 // Asks a DDJ-FLX4 to report where its knobs and faders stand (found by the Mixxx project).
-                                if name.contains("FLX4") { let _ = c.send(&[0xF0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x04, 0x05, 0x00, 0x50, 0x02, 0xF7]); }
+                                if name.contains("FLX4") { c.send(&[0xF0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x04, 0x05, 0x00, 0x50, 0x02, 0xF7]); }
                                 let p = profile(&name);
                                 waves = false;
                                 outs.insert(name.clone(), (Look { step: if name.to_uppercase().contains("DDJ-REV") { 2 } else { 1 }, xdj: p.xdj, colours: p.colours, flx10: p.flx10, pads: p.pads, lights: p.lights.clone() }, Painter::default(), c));
@@ -725,17 +739,22 @@ pub fn start(shared: MidiShared, send: Sender<Input>, lights: Receiver<Panel>, l
                         let wait = rb && open && !waves && hello < 6;
                         let panel = (again || p.fx != shown_fx).then(|| { shown_fx = p.fx.clone(); fx_text(&p.fx) });
                         for (look, painter, c) in outs.values_mut() {
-                            if look.flx10 && wait { if beat { let _ = c.send(&screens::ALIVE_RB); } }
+                            if look.flx10 && wait { if beat { c.send(&screens::ALIVE_RB); } }
                             else if look.flx10 && (open != waves || beat) {
-                                let _ = c.send(if open == waves { if rb { &screens::ALIVE_RB } else { &screens::ALIVE } } else if open { &screens::ENTER } else { &screens::LEAVE });
-                                if open != waves { switched = true; painter.sent.clear(); if rb && open { for m in screens::greet_rb() { let _ = c.send(&m); } } }
+                                c.send(if open == waves { if rb { &screens::ALIVE_RB } else { &screens::ALIVE } } else if open { &screens::ENTER } else { &screens::LEAVE });
+                                if open != waves { switched = true; painter.sent.clear(); if rb && open { for m in screens::greet_rb() { c.send(&m); } } }
                                 // Once more a little later, as rekordbox does.
-                                if rb && open && waves && hello == 10 { for m in screens::greet_rb() { let _ = c.send(&m); } }
+                                if rb && open && waves && hello == 10 { for m in screens::greet_rb() { c.send(&m); } }
                             }
                             if again { painter.sent.clear(); }
-                            if let (true, Some(t)) = (look.flx10, &panel) { for m in t { let _ = c.send(m); } }
-                            if look.flx10 { let mut o = vec![]; painter.put(&mut o, 0x9F, 0x5B, if camelot { 0x7F } else { 0 }); for m in o { let _ = c.send(&m); } }
-                            for m in painter.paint(&p, look, &modes, frame % 4 == 0 || again, open, test) { let _ = c.send(&m); }
+                            if let (true, Some(t)) = (look.flx10, &panel) { for m in t { c.send(m); } }
+                            if look.flx10 { let mut o = vec![]; painter.put(&mut o, 0x9F, 0x5B, if camelot { 0x7F } else { 0 }); for m in o { c.send(&m); } }
+                            for m in painter.paint(&p, look, &modes, frame % 4 == 0 || again, open, test) { c.send(&m); }
+                        }
+                        for n in outs.iter().filter(|o| o.1.2.health.dead()).map(|o| o.0.clone()).collect::<Vec<_>>() {
+                            crate::log::note(format!("Controller {n} no longer takes messages, connecting again"));
+                            outs.remove(&n);
+                            ins.remove(&n);
                         }
                         if switched { waves = open; if open { link.gate.fetch_add(1, Relaxed); } }
                     }
@@ -792,6 +811,21 @@ mod tests {
         assert_eq!(n, 6, "unknown ones a few times, to see how they count");
         assert!(d.line(&[0xF8], None).is_none() && d.line(&[], None).is_none() && d.line(&[0x90], None).is_none());
         assert!(d.line(&[0xF0, 1, 2, 0xF7], None).unwrap().starts_with("F0 01 02 F7"));
+    }
+    #[test]
+    fn nothing_is_written_to_a_player() {
+        for n in ["XDJ-700 MIDI", "2- XDJ-1000 MIDI", "CDJ-2000NXS2"] { assert!(!lit(&profile(n)), "{n}"); }
+        for n in ["DDJ-FLX10", "DDJ-FLX6", "XDJ-XZ"] { assert!(lit(&profile(n)), "{n}"); }
+    }
+    #[test]
+    fn a_dead_connection_is_noticed() {
+        let mut h = Health::default();
+        for _ in 0..1000 { h.sent(false); }
+        assert!(!h.dead(), "a unit that never took lights is left in peace");
+        h.sent(true);
+        for _ in 0..100 { for ok in [false, false, false, true] { h.sent(ok); assert!(!h.dead(), "single failures mean nothing"); } }
+        for _ in 0..12 { h.sent(false); }
+        assert!(h.dead());
     }
     #[test]
     fn messages() {
