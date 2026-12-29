@@ -43,6 +43,21 @@ pub enum Rule {
 }
 
 impl Rule {
+    fn name(&self, style: crate::keys::Style) -> String {
+        let range = |a: f64, b: f64| if a == b { format!("{a}") } else { format!("{a}–{b}") };
+        match self {
+            Rule::Text { text, .. } if text.trim().is_empty() => String::new(),
+            Rule::Text { of, not, text } => {
+                let t = text.trim();
+                let t = if matches!(of, Word::Genre | Word::Folder) { let mut c = t.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str()) } else { format!("“{t}”") };
+                if *not { format!("not {t}") } else { t }
+            }
+            Rule::Between { of, from, to } => { let (a, b) = (from.min(*to), from.max(*to)); match of { Number::Bpm => format!("{} BPM", range(a, b)), Number::Minutes => format!("{} min", range(a, b)), Number::Year => range(a, b), Number::Rating => format!("{} stars", if b >= 5.0 && a < 5.0 { format!("{a}+") } else { range(a, b) }) } }
+            Rule::Key { key, steps } => { let k = crate::keys::text(key, if style == crate::keys::Style::Library { crate::keys::Style::Camelot } else { style }, 0); if *steps > 0 { format!("{k} ±{steps}") } else { k } }
+            Rule::Recent { days } => format!("last {days} days"),
+            Rule::HotCues { any } => if *any { "with hot cues" } else { "no hot cues" }.into(),
+        }
+    }
     /// `hot`: whether a track has hot cues.
     fn fits(&self, r: &Row, today: i64, hot: &dyn Fn(&Row) -> bool) -> bool {
         match self {
@@ -65,7 +80,15 @@ impl Rule {
         }
     }
 }
+fn clean(name: &str) -> String { name.chars().filter(|c| !c.is_control()).take(200).collect::<String>().trim().to_string() }
+
 impl Smart {
+    /// A name that says what the rules look for, e.g. "Drum, 170–176 BPM". Empty without a usable rule.
+    pub fn name(&self, style: crate::keys::Style) -> String {
+        let l: Vec<String> = self.rules.iter().map(|r| r.name(style)).filter(|n| !n.is_empty()).collect();
+        let s = l.join(if self.any { " or " } else { ", " });
+        if s.chars().count() > 70 { s.chars().take(69).collect::<String>().trim_end().to_string() + "…" } else { s }
+    }
     pub fn fits(&self, r: &Row, today: i64, hot: &dyn Fn(&Row) -> bool) -> bool {
         self.rules.is_empty() || if self.any { self.rules.iter().any(|x| x.fits(r, today, hot)) } else { self.rules.iter().all(|x| x.fits(r, today, hot)) }
     }
@@ -203,10 +226,9 @@ impl Own {
         }
     }
     pub fn rename(&mut self, id: &str, name: &str) {
-        let name: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
-        let name = name.trim();
+        let name = clean(name);
         match self.find(id) { Some(n) if !name.is_empty() && n.name != name => { let s = format!("Renaming “{}”", n.name); self.note(s); } _ => return }
-        if let Some(n) = self.find_mut(id) { n.name = name.into(); }
+        if let Some(n) = self.find_mut(id) { n.name = name; }
     }
     pub fn delete(&mut self, id: &str) -> Option<String> {
         let name = self.find(id)?.name.clone();
@@ -238,9 +260,11 @@ impl Own {
         self.note(format!("Moving “{}”", n.name));
         match self.take(id) { Some(n) => self.put(n, at), None => false }
     }
-    pub fn set_smart(&mut self, id: &str, s: Smart) {
-        match self.find(id) { Some(Node { name, what: What::Smart(o), .. }) if *o != s => { let w = format!("Changing the rules of “{name}”"); self.note(w); } _ => return }
-        if let Some(Node { what: What::Smart(o), .. }) = self.find_mut(id) { *o = s; }
+    /// New rules for a smart list, and its name. An empty name leaves the old one.
+    pub fn set_smart(&mut self, id: &str, s: Smart, name: &str) {
+        let name = clean(name);
+        match self.find(id) { Some(Node { name: old, what: What::Smart(o), .. }) if *o != s || !name.is_empty() && *old != name => { let w = format!("Changing “{old}”"); self.note(w); } _ => return }
+        if let Some(Node { name: old, what: What::Smart(o), .. }) = self.find_mut(id) { *o = s; if !name.is_empty() { *old = name; } }
     }
 
     fn know(&mut self, r: &Row, mine: bool) {
@@ -414,6 +438,15 @@ mod tests {
         o.save();
         assert!(Own::open(&d).trouble.is_none());
         let _ = std::fs::remove_dir_all(d);
+    }
+    #[test]
+    fn smart_lists_name_themselves() {
+        let t = |of, not, text: &str| Rule::Text { of, not, text: text.into() };
+        let mut s = Smart { any: false, rules: vec![t(Word::Genre, false, "drum"), Rule::Between { of: Number::Bpm, from: 170.0, to: 176.0 }, t(Word::Title, true, "remix"), t(Word::Artist, false, " ")] };
+        assert_eq!(s.name(crate::keys::Style::Camelot), "Drum, 170–176 BPM, not “remix”");
+        s = Smart { any: true, rules: vec![Rule::Key { key: "8A".into(), steps: 1 }, Rule::Between { of: Number::Rating, from: 4.0, to: 5.0 }] };
+        assert_eq!(s.name(crate::keys::Style::Library), "8A ±1 or 4+ stars");
+        assert_eq!(Smart::default().name(crate::keys::Style::Camelot), "");
     }
     #[test]
     fn smart_lists_find_what_they_say() {

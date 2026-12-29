@@ -10,6 +10,7 @@ New here? The [guide](GUIDE.md) covers setting up, opening and joining a session
 - Reads your rekordbox 6 or 7 library, or VirtualDJ's: playlists, beat grids, hot cues, memory cues, waveforms and artwork. It never writes to them.
 - Has a library of its own beside it: folders, playlists and smart lists that fill themselves by rules. Works without any other DJ program, too.
 - Keeps the hot cues and memory cues you set, in a file of its own.
+- Finds breaks, build-ups and drops, marks them in the waveforms and tells how many beats are left. Sets hot cues there, for one track or many at once.
 - Measures tempo and beat grid itself for tracks without one, such as files dropped onto a deck or not yet analysed in VirtualDJ.
 - One steady BPM per track, also where VirtualDJ or rekordbox let it wander (can be switched off).
 - The whole interface can be zoomed, and the waveforms, decks and playlists resized.
@@ -148,6 +149,7 @@ All traffic is encrypted end to end between the two computers (QUIC with TLS 1.3
 | `src/net.rs` | Encrypted peer-to-peer connection (iroh), clock, track transfer |
 | `src/keys.rs` | Musical keys: how they are written and which go together |
 | `src/beats.rs` | Our own tempo and beat grid detection |
+| `src/phrases.rs`, `src/autocue.rs` | Breaks, build-ups and drops, and hot cues set from them |
 | `src/analysis.rs` | Keeps what it found (`analysis.jsonl`) and what you corrected (`grids.jsonl`) in `%APPDATA%\SpectreDeck` |
 | `src/library.rs`, `src/anlz.rs` | rekordbox database, beat grids, cues. Ported from RekordBoss, read-only |
 | `src/own.rs`, `src/home.rs` | SpectreDeck's own library (`library.json`), and all libraries together as the browser shows them |

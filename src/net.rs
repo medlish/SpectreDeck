@@ -20,7 +20,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// Changes only when versions no longer understand each other (still the app's first name).
-const ALPN: &[u8] = b"b2boss/10";
+const ALPN: &[u8] = b"b2boss/11";
 pub const MAX_FILE: u64 = 500 * 1024 * 1024;
 const MAX_FRAME: usize = 2 * 1024 * 1024;
 

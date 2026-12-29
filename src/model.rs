@@ -129,7 +129,15 @@ impl Default for Local {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct HotCue { pub start: f64, pub end: Option<f64>, pub rgb: [u8; 3] }
+pub struct HotCue { pub start: f64, pub end: Option<f64>, pub rgb: [u8; 3], /** If it was placed automatically: where. */ #[serde(default)] pub spot: Option<Spot> }
+
+/// Places a hot cue can be put on automatically.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Spot { First, /** So many beats before a drop. */ Lead(u8), Drop, Break }
+impl Spot {
+    pub fn name(self) -> &'static str { match self { Spot::First => "Start", Spot::Lead(64) => "-64", Spot::Lead(32) => "-32", Spot::Lead(_) => "Before drop", Spot::Drop => "Drop", Spot::Break => "Break" } }
+    pub fn rgb(self) -> [u8; 3] { match self { Spot::First => [40, 226, 20], Spot::Lead(_) => [255, 140, 0], Spot::Drop => [224, 40, 35], Spot::Break => [48, 90, 255] } }
+}
 
 /// A memory cue, or a memory loop if it has an end.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -334,9 +342,9 @@ pub struct TrackMeta {
 pub const ART_MAX: usize = 119 + 254 * 122;
 
 impl TrackMeta {
-    /// The name of hot cue `i`, as long as it is still the one from the library.
+    /// The name of hot cue `i`: its own, or the library's as long as it is still that one.
     pub fn cue_name(&self, i: usize, h: &HotCue) -> &str {
-        if self.hot[i].map_or(false, |o| (o.start - h.start).abs() < 1e-6) { &self.names[i] } else { "" }
+        if self.hot[i].map_or(false, |o| (o.start - h.start).abs() < 1e-6) { &self.names[i] } else { h.spot.map_or("", Spot::name) }
     }
 }
 

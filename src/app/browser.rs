@@ -327,7 +327,7 @@ impl App {
                             let end = hot.get(n + 1).map_or(pr.right(), |c| at(c) - 2.0).max(left + 6.0).min(pr.right());
                             let q = p.with_clip_rect(Rect::from_min_max(pos2(left, pr.top()), pos2(end, pr.bottom())).intersect(p.clip_rect()));
                             let name = format!("{} {}", (b'A' + c.slot.unwrap_or(0) as u8) as char, c.name);
-                            let g = short(ui, name.trim_end(), bold(12.5), ink_on(col), (end - left - 5.0).max(9.0));
+                            let g = cue_label(ui, name.trim_end(), ink_on(col), end - left - 5.0);
                             q.rect_filled(Rect::from_min_size(pos2(left, pr.top()), vec2(g.size().x + 6.0, 14.0)), 0.0, col);
                             q.galley(pos2(left + 3.0, pr.top() + 7.0 - g.size().y / 2.0), g, ink_on(col));
                         }

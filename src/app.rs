@@ -24,7 +24,9 @@ use std::sync::atomic::AtomicU32;
 use std::time::{Duration, Instant};
 
 mod browser;
+mod parts;
 mod shelf;
+use parts::{AutoRun, CueUndo, Parts};
 use shelf::{Branch, Drag, Import, Kind, Rename, Rules};
 
 /// The app's name, and the one it had up to 0.8 (its settings are taken over).
@@ -112,10 +114,10 @@ pub struct Browser { list: Option<String>, track: String, folders: Vec<String>, 
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Settings { pub name: String, /** Your colour in a session. */ pub color: [u8; 3], pub audio: AudioCfg, pub library: String, /** Key of rekordbox's library, for builds without one. */ pub library_key: String, #[serde(deserialize_with = "known")] pub controls: Vec<Bind>, /** Measured wheel steps per turn, per controller. */ #[serde(deserialize_with = "or_default")] pub turns: HashMap<String, f64>, /** Only in files from before 0.8. */ #[serde(skip_serializing)] quant: Option<[bool; DECKS]>, #[serde(skip_serializing)] keylock: Option<[bool; DECKS]>, /** As you left it last time. */ #[serde(deserialize_with = "or_default")] pub booth: Booth, #[serde(deserialize_with = "or_default")] pub pads: Pads, #[serde(deserialize_with = "or_default")] pub browser: Browser, pub zoom: f32, /** Of the decks and the mixer, in points. */ pub deck_height: f32, /** Browser columns: preview (0 = automatic), title's share, BPM, key, time. */ #[serde(deserialize_with = "or_default")] pub cols: Cols, /** Ask the router to open a port. */ /** Use the MIDI assignments you changed in rekordbox. */ pub rb_midi: bool, /** Recordings: folder (empty = the usual one), and whether to wait for music. */ pub rec_dir: String, pub rec_wait: bool, /** Seconds of silence that end a recording (0 = never). */ pub rec_stop: u32, pub upnp: bool, /** Listen to an XDJ or CDJ over HID, and the deck it plays. */ pub player_hid: bool, #[serde(deserialize_with = "or_default")] pub player_decks: HashMap<String, usize>, pub jog_waves: bool, /** Draw them the way rekordbox does. */ pub jog_rb: bool, /** Found out by the test: what the display takes for each tempo range. */  /** Hot cues on a paused deck play only while held. */ pub gate: bool, /** Memory cues can't be called while playing. */ pub mem_lock: bool, /** Beats of the 4 BEAT button. */ pub loop_beats: f32, /** How keys are written. */ #[serde(deserialize_with = "or_default")] pub keys: Style, /** Tracks up to this many steps on the wheel from the master are marked; -1 marks none. */ pub key_steps: i32, /** One tempo per track, whatever its library says. */ pub steady: bool, /** Longer tracks (minutes) are not measured; 0 = no limit. */ pub measure_max: u32, /** Size of the whole interface; it never gets larger than the window allows. */ pub ui_zoom: f32, /** Height of the big waveforms, against the usual one. */ pub wave_size: f32, /** Width of the playlists. */ pub tree_width: f32, /** The small waveform stands on its bottom line. */ pub half_wave: bool, pub fx_bar: bool, pub eggs: bool, /** Show the other DJ what you browse and listen to. */ pub share: bool, pub four_decks: bool, pub mixer: bool, pub ring: f64 }
+pub struct Settings { pub name: String, /** Your colour in a session. */ pub color: [u8; 3], pub audio: AudioCfg, pub library: String, /** Key of rekordbox's library, for builds without one. */ pub library_key: String, #[serde(deserialize_with = "known")] pub controls: Vec<Bind>, /** Measured wheel steps per turn, per controller. */ #[serde(deserialize_with = "or_default")] pub turns: HashMap<String, f64>, /** Only in files from before 0.8. */ #[serde(skip_serializing)] quant: Option<[bool; DECKS]>, #[serde(skip_serializing)] keylock: Option<[bool; DECKS]>, /** As you left it last time. */ #[serde(deserialize_with = "or_default")] pub booth: Booth, #[serde(deserialize_with = "or_default")] pub pads: Pads, #[serde(deserialize_with = "or_default")] pub browser: Browser, pub zoom: f32, /** Show the parts of a track in its waveforms. */ pub phrases: bool, /** Places for automatic hot cues. */ #[serde(deserialize_with = "or_default")] pub auto: crate::autocue::Places, /** Of the decks and the mixer, in points. */ pub deck_height: f32, /** Browser columns: preview (0 = automatic), title's share, BPM, key, time. */ #[serde(deserialize_with = "or_default")] pub cols: Cols, /** Ask the router to open a port. */ /** Use the MIDI assignments you changed in rekordbox. */ pub rb_midi: bool, /** Recordings: folder (empty = the usual one), and whether to wait for music. */ pub rec_dir: String, pub rec_wait: bool, /** Seconds of silence that end a recording (0 = never). */ pub rec_stop: u32, pub upnp: bool, /** Listen to an XDJ or CDJ over HID, and the deck it plays. */ pub player_hid: bool, #[serde(deserialize_with = "or_default")] pub player_decks: HashMap<String, usize>, pub jog_waves: bool, /** Draw them the way rekordbox does. */ pub jog_rb: bool, /** Found out by the test: what the display takes for each tempo range. */  /** Hot cues on a paused deck play only while held. */ pub gate: bool, /** Memory cues can't be called while playing. */ pub mem_lock: bool, /** Beats of the 4 BEAT button. */ pub loop_beats: f32, /** How keys are written. */ #[serde(deserialize_with = "or_default")] pub keys: Style, /** Tracks up to this many steps on the wheel from the master are marked; -1 marks none. */ pub key_steps: i32, /** One tempo per track, whatever its library says. */ pub steady: bool, /** Longer tracks (minutes) are not measured; 0 = no limit. */ pub measure_max: u32, /** Size of the whole interface; it never gets larger than the window allows. */ pub ui_zoom: f32, /** Height of the big waveforms, against the usual one. */ pub wave_size: f32, /** Width of the playlists. */ pub tree_width: f32, /** The small waveform stands on its bottom line. */ pub half_wave: bool, pub fx_bar: bool, pub eggs: bool, /** Show the other DJ what you browse and listen to. */ pub share: bool, pub four_decks: bool, pub mixer: bool, pub ring: f64 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { name: std::env::var("USERNAME").unwrap_or_else(|_| "DJ".into()), color: PALETTE[0], audio: AudioCfg::default(), turns: HashMap::new(), library: String::new(), library_key: String::new(), controls: vec![], quant: None, keylock: None, booth: Booth::default(), pads: Pads::default(), browser: Browser::default(), zoom: 9.0, deck_height: DECK, cols: Cols::default(), rb_midi: true, rec_dir: String::new(), rec_wait: true, rec_stop: 30, upnp: true, player_hid: false, player_decks: HashMap::new(), jog_waves: true, jog_rb: true,  gate: true, mem_lock: true, loop_beats: 4.0, keys: Style::Library, key_steps: 1, steady: true, measure_max: 30, ui_zoom: 1.0, wave_size: 1.0, tree_width: 240.0, half_wave: true, fx_bar: true, eggs: true, share: true, four_decks: false, mixer: true, ring: 1.0 }
+        Self { name: std::env::var("USERNAME").unwrap_or_else(|_| "DJ".into()), color: PALETTE[0], audio: AudioCfg::default(), turns: HashMap::new(), library: String::new(), library_key: String::new(), controls: vec![], quant: None, keylock: None, booth: Booth::default(), pads: Pads::default(), browser: Browser::default(), zoom: 9.0, phrases: true, auto: Default::default(), deck_height: DECK, cols: Cols::default(), rb_midi: true, rec_dir: String::new(), rec_wait: true, rec_stop: 30, upnp: true, player_hid: false, player_decks: HashMap::new(), jog_waves: true, jog_rb: true,  gate: true, mem_lock: true, loop_beats: 4.0, keys: Style::Library, key_steps: 1, steady: true, measure_max: 30, ui_zoom: 1.0, wave_size: 1.0, tree_width: 240.0, half_wave: true, fx_bar: true, eggs: true, share: true, four_decks: false, mixer: true, ring: 1.0 }
     }
 }
 /// The least room that all controls need, in points.
@@ -194,6 +196,8 @@ pub struct App {
     /// A surprise playing on a deck, and its pictures.
     egg: [Option<(Egg, Instant)>; DECKS], film: Vec<(Egg, Vec<TextureHandle>)>,
     code: String, joining: bool, notice: Option<(String, Instant)>, /** The recording the notice is about. */ saved: Option<PathBuf>, /** There was no sound a moment ago. */ mute: bool, /** The last press of a LOAD button. */ pressed_load: Option<(usize, Instant)>, show_settings: bool, devices: Vec<(String, String)>, /** The track being dragged out of the list, and where it can go. */ drag: Option<Drag>, drops: Vec<(Rect, usize)>, /** Asked to end the recording. */ stopping: bool, /** Asked to close while something plays. */ closing: bool, sure: bool, /** The deck whose waveform the mouse holds. */ grab: Option<usize>, learn: usize, tab: usize, /** Scroll position and height of the tree and the track list. */ scrolled: [(f32, f32); 2], copied: Option<Instant>, zoom: f32,
+    /// Parts of the tracks on the decks, and automatic hot cues at work.
+    parts: [Parts; DECKS], auto: Option<AutoRun>, cue_undo: Option<CueUndo>,
     /// Which deck the left and right panel show, as with the controller's deck buttons.
     shown_decks: [usize; 2],
     /// What the other DJ was last told you are looking at.
@@ -259,7 +263,7 @@ impl App {
         node.screens.want.store(set.jog_waves, std::sync::atomic::Ordering::Relaxed);
         node.screens.rekordbox.store(set.jog_rb, std::sync::atomic::Ordering::Relaxed);
         let mut a = Self {
-            node, set, files: Files::start(), home, picked: HashSet::new(), anchor: 0, rename: None, rules: None, undoable: false, import: None, tree_at: vec![], rows_at: vec![], lib_at: Rect::NOTHING, lib_error: String::new(), tree: vec![], open_list: None, rows: vec![], search: String::new(), shown: vec![], sel: 0, scroll_to: false,
+            node, set, files: Files::start(), home, picked: HashSet::new(), anchor: 0, rename: None, rules: None, undoable: false, import: None, parts: Default::default(), auto: None, cue_undo: None, tree_at: vec![], rows_at: vec![], lib_at: Rect::NOTHING, lib_error: String::new(), tree: vec![], open_list: None, rows: vec![], search: String::new(), shown: vec![], sel: 0, scroll_to: false,
             in_tree: false, open_folders: HashSet::new(), tree_sel: 0, tree_scroll: false, sort: (Column::List, true), wide: false, thumbs: Thumbs::new(&cc.egui_ctx),
             row_of: HashMap::new(), loading_row: Default::default(), overview: Default::default(), grid_tab: [false; DECKS], zoomed: 1.0, zooming: None, aim: [None; DECKS], tap: Default::default(), kept: Instant::now(), defaults_in: false, began: Instant::now(), unsaved: None, mute: false, pressed_load: None, egg: [None; DECKS], film: vec![],
             code: String::new(), joining: false, notice: None, saved: None, show_settings: args.settings, devices: audio::devices(), drag: None, drops: vec![], stopping: false, closing: false, sure: false, grab: None, learn: 0, tab: 0, scrolled: [(0.0, 300.0); 2], copied: None, zoom: 0.0, shown_decks: [0, 1], told: None, had_cue: [false; DECKS + 1], gaps: (0, Instant::now()), warned: None, example: args.example.then(Instant::now), args,
@@ -561,6 +565,8 @@ fn short(ui: &Ui, s: &str, f: FontId, c: Color32, w: f32) -> std::sync::Arc<Gall
     j.wrap = epaint::text::TextWrapping::truncate_at_width(w.max(1.0));
     ui.painter().layout_job(j)
 }
+/// Letter and name of a hot cue. The letter alone where the name has no room.
+fn cue_label(ui: &Ui, s: &str, c: Color32, w: f32) -> std::sync::Arc<Galley> { let g = short(ui, s, bold(12.5), c, w.max(9.0)); if g.elided && w < 34.0 { short(ui, &s[..1], bold(12.5), c, 40.0) } else { g } }
 /// Text cut to a width, its middle at `y`.
 fn cell(ui: &Ui, x: f32, y: f32, w: f32, s: &str, f: FontId, c: Color32) { let g = short(ui, s, f, c, w); ui.painter().galley(pos2(x, y - g.size().y / 2.0), g, c); }
 fn clock_text(s: f64) -> String { if s < -0.05 { return format!("-{}", clock_text(-s)); } let s = s.max(0.0); format!("{:02}:{:04.1}", (s / 60.0) as u32, s % 60.0) }
@@ -809,7 +815,7 @@ fn lift(c: &[u8; 5], dim: f32) -> Color32 {
 
 /// The scrolling waveform. All decks share one time scale in *heard* time, so
 /// when two beats line up on screen they line up in the room.
-fn big_wave(ui: &mut Ui, r: Rect, v: &View, d: usize, now: f64, span: f64) {
+fn big_wave(ui: &mut Ui, r: Rect, v: &View, d: usize, now: f64, span: f64, parts: &[crate::phrases::Phrase]) {
     let p = ui.painter_at(r);
     p.rect_filled(r, 0.0, WELL);
     let s = &v.decks[d];
@@ -846,6 +852,7 @@ fn big_wave(ui: &mut Ui, r: Rect, v: &View, d: usize, now: f64, span: f64) {
         }
         let g = &t.meta.grid;
         if !g.is_empty() {
+            parts::banner(&p, r, parts, &x_of, g.beat_at(pos));
             let first = g.beat_at(pos - span / 2.0 * s.tempo).ceil() as i64;
             // Zoomed far out, only the bars.
             let beats_px = (g.bpm_at(pos) / 60.0 * per_px).recip() as f32;
@@ -922,6 +929,8 @@ impl eframe::App for App {
         let now = self.node.clock.session();
         self.remember(&v);
         self.test_hooks(&v, &st);
+        self.find_parts(&v);
+        self.take_auto();
         for d in 0..DECKS {
             let id = v.tracks[d].as_ref().map_or(0, |t| t.id);
             if let Some((before, row)) = &self.loading_row[d] { if id != 0 && id != *before { self.row_of.insert(id, row.clone()); self.loading_row[d] = None; } }
@@ -962,6 +971,7 @@ impl eframe::App for App {
                     ui.label(s);
                     if let Some(p) = &saved { if ui.button("Open folder").clicked() { show_file(p); } }
                     if self.undoable && ui.button("Undo").on_hover_text("Ctrl Z").clicked() { self.undo(); }
+                    if self.auto.is_some() && ui.button("Stop").on_hover_text("Tracks that are done keep their new hot cues").clicked() { self.end_auto(); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { self.notice = None; });
                 });
             });
@@ -986,7 +996,7 @@ impl eframe::App for App {
                 ui.painter().rect_filled(n, 0.0, PANEL);
                 label(ui, n.center(), Align2::CENTER_CENTER, d + 1, bold(16.0), if seen { INK } else { MUTED });
                 if v.connected && v.decks[d].track != 0 { ui.painter().rect_filled(Rect::from_min_size(n.min, vec2(3.0, wh)), 0.0, self.who(&v, v.decks[d].peer)); }
-                big_wave(ui, r, &v, d, now, self.zoom as f64);
+                big_wave(ui, r, &v, d, now, self.zoom as f64, if self.set.phrases { &self.parts[d].list } else { &[] });
                 self.drops.push((r, d));
                 self.hold_wave(ui, r, &v, d);
                 if let Some(l) = v.seen.on(d).filter(|l| now - l.t < SHOW.0 + SHOW.1) {
@@ -1195,7 +1205,9 @@ impl App {
                 let len = t.len_s();
                 let x = o.left() + (pos / len).clamp(0.0, 1.0) as f32 * o.width();
                 // Cue names on top, the half waveform below them.
-                let low = Rect::from_min_max(pos2(o.left(), o.top() + 15.0), o.max);
+                let known = self.set.phrases && !self.parts[d].list.is_empty();
+                let low = Rect::from_min_max(pos2(o.left(), o.top() + 15.0), o.max - vec2(0.0, if known { 5.0 } else { 0.0 }));
+                if known { parts::strip(ui.painter(), Rect::from_min_max(pos2(o.left(), o.bottom() - 4.0), o.max), &self.parts[d].list, len); }
                 if self.set.half_wave { half_wave(&ui.painter_at(low), low, &self.overview[d].1, x - o.left()); } else { small_wave(&ui.painter_at(low), low, &self.overview[d].1, x - o.left()); }
                 let at = |s: f64| o.left() + (s / len) as f32 * o.width();
                 for m in v.memory[d].iter() { triangle(ui.painter(), pos2(at(m.start), low.top() + 6.0), 5.0, false, MEMORY); }
@@ -1209,7 +1221,7 @@ impl App {
                     let p = ui.painter_at(Rect::from_min_max(pos2(x, o.top()), pos2(end, o.bottom())));
                     p.line_segment([pos2(at(h.start), o.top()), pos2(at(h.start), o.bottom())], stroke(2.0, c));
                     let name = format!("{} {}", (b'A' + *i as u8) as char, t.meta.cue_name(*i, h));
-                    let g = short(ui, name.trim_end(), bold(12.5), ink_on(c), (end - x - 5.0).max(9.0));
+                    let g = cue_label(ui, name.trim_end(), ink_on(c), end - x - 5.0);
                     p.rect_filled(Rect::from_min_size(pos2(x, o.top()), vec2(g.size().x + 6.0, 14.0)), 0.0, c);
                     p.galley(pos2(x + 3.0, o.top() + 7.0 - g.size().y / 2.0), g, ink_on(c));
                 }
@@ -1244,7 +1256,7 @@ impl App {
                     _ if t.meta.grid.is_empty() => { label(ui, c, Align2::CENTER_CENTER, "No beat grid. Give it one under GRID.", text(13.5), MUTED); }
                     _ => {
                         // Memory cues: previous, next, save, delete.
-                        let x = c.x - 88.0;
+                        let x = c.x - if r.width() < 520.0 { 116.0 } else { 100.0 };
                         label(ui, pos2(x, c.y), Align2::LEFT_CENTER, "MEMORY", text(12.0), MUTED);
                         let any = !v.memory[d].is_empty();
                         let call = any && !(self.set.mem_lock && s.playing);
@@ -1260,6 +1272,10 @@ impl App {
                     let on = self.grid_tab[d];
                     let p = key(ui, Rect::from_min_size(pos2(r.right() - 104.0, ty - 8.0), vec2(38.0, 16.0)), "GRID", 11.5, on.then_some(MEMORY), true).on_hover_text("Correct this track's beat grid and tempo, in place of the pads");
                     if pressed(ui, &p) { self.grid_tab[d] = !on; }
+                    let p = key(ui, Rect::from_min_size(pos2(r.right() - 146.0, ty - 8.0), vec2(38.0, 16.0)), "AUTO", 11.5, None, true).on_hover_text("Set hot cues automatically: on drops, before them, and on breaks");
+                    let mut go = None;
+                    Popup::menu(&p).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| { ui.label(RichText::new("Auto hot cues").font(bold(14.0))); go = self.auto_choices(ui); });
+                    if let Some(replace) = go { self.auto_deck(v, d, replace); }
                 }
             } else if let Some((id, p)) = st.receiving {
                 if id == s.track {
@@ -1954,6 +1970,9 @@ impl App {
                 ui.end_row();
                 ui.label("Small waveform");
                 ui.horizontal(|ui| for (n, h) in [("Half", true), ("Full", false)] { if ui.selectable_value(&mut self.set.half_wave, h, n).clicked() { save = true; } });
+                ui.end_row();
+                ui.label("Phrases");
+                if ui.checkbox(&mut self.set.phrases, "Mark breaks, build-ups and drops in the waveforms").changed() { save = true; }
                 ui.end_row();
                 ui.label("Decks");
                 ui.horizontal(|ui| for (n, h) in [("2 decks", false), ("4 decks", true)] { if ui.selectable_value(&mut self.set.four_decks, h, n).clicked() { save = true; } });

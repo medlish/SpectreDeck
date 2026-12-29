@@ -166,7 +166,7 @@ impl Song {
             let start = p.pos.max(0.0);
             let end = (p.kind == "loop" && period > 0.0).then(|| p.size.map(|b| start + b * period)).flatten();
             match slot_of(p) {
-                Some(i) => { names[i] = clean(&p.name); hot[i] = Some(HotCue { start, end, rgb: p.color.unwrap_or(HOT_RGB) }); }
+                Some(i) => { names[i] = clean(&p.name); hot[i] = Some(HotCue { start, end, rgb: p.color.unwrap_or(HOT_RGB), spot: None }); }
                 None => mem.push(Mem { start, end, name: clean(&p.name) }),
             }
         }

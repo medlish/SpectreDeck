@@ -128,7 +128,7 @@ impl Library {
             // Kind 0 is a memory cue; 1-3 are A-C, 4 is skipped, 5-17 are D-P.
             let slot = match kind { 0 => { mem.push(Mem { start, end: (b > a).then_some(b as f64 / 1000.0), name: name.trim().into() }); continue } 1..=3 => kind - 1, 5..=17 => kind - 2, _ => continue };
             names[slot as usize] = name.trim().to_string();
-            hot[slot as usize] = Some(HotCue { start, end: (b > a).then_some(b as f64 / 1000.0), rgb: cue_color(color, idx) });
+            hot[slot as usize] = Some(HotCue { start, end: (b > a).then_some(b as f64 / 1000.0), rgb: cue_color(color, idx), spot: None });
         }
         Ok((hot, mem, names))
     }

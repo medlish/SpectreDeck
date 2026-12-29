@@ -23,8 +23,9 @@ pub enum Drag { Tracks(Vec<usize>), Branch(Branch) }
 #[derive(Clone, Debug)]
 enum Target { List(String), Tree(Place), Order(String, usize) }
 pub struct Rename { id: String, text: String, new: bool }
+const NEW_SMART: &str = "New smart list";
 /// The smart list being edited: as last shown, and as it is now.
-pub struct Rules { id: String, shown: Smart, now: Smart }
+pub struct Rules { id: String, shown: Smart, now: Smart, /** As typed, or made from the rules as long as nobody typed one. */ name: String, auto: bool, /** Just made: gone again if you cancel. */ fresh: bool }
 pub struct Import { rx: crossbeam_channel::Receiver<Step>, list: Option<String> }
 enum Step { Found(usize), Done(Vec<Row>) }
 
@@ -58,15 +59,18 @@ impl App {
         if all && !self.in_tree { self.picked = self.shown.iter().copied().collect(); }
         if undo { self.undo(); }
         if !del && !f2 { return; }
-        let b = self.branches().get(self.tree_sel).filter(|b| self.in_tree && b.own && b.id.is_some()).cloned();
+        let mut b = self.branches().get(self.tree_sel).filter(|b| self.in_tree && b.own && b.id.is_some()).cloned();
+        // Tracks have no names to type, so F2 means the list they are in.
+        if f2 && !self.in_tree { b = self.branches().into_iter().find(|b| b.own && b.id.is_some() && b.id == self.open_list); if let Some(id) = b.as_ref().and_then(|b| b.id.clone()) { self.reveal_branch(&id); } }
         match b { Some(b) if f2 => self.start_rename(&b), Some(b) => self.delete(&b), None if del && !self.in_tree => self.take_out(), _ => {} }
     }
 
     // --- changing the library
     pub(super) fn undo(&mut self) {
+        if let Some(c) = self.cue_undo.take() { return self.undo_cues(c); }
         match self.home.own.undo() { Some(w) => { self.recollect(); self.say(format!("{w}: taken back.")); } None => self.say("There is nothing to take back.".into()) }
     }
-    fn say_undo(&mut self, s: String) { self.say(s); self.undoable = true; }
+    fn say_undo(&mut self, s: String) { self.say(s); self.undoable = true; self.cue_undo = None; }
     fn name_of(&self, id: &str) -> String { self.home.own.find(id).map_or(String::new(), |n| n.name.clone()) }
     fn rows_of(&self, l: &[usize]) -> Vec<Row> { l.iter().filter_map(|i| self.rows.get(*i).cloned()).collect() }
     fn add_to(&mut self, id: &str, l: &[usize]) {
@@ -93,16 +97,16 @@ impl App {
     }
     /// A new list or folder, with these tracks in it. Its name can be typed at once.
     fn new_list(&mut self, at: Place, what: What, tracks: &[usize]) {
-        let (name, smart) = (match what { What::Folder(_) => "New folder", What::List(_) => "New playlist", What::Smart(_) => "New smart list" }, matches!(what, What::Smart(_)));
+        let (name, smart) = (match what { What::Folder(_) => "New folder", What::List(_) => "New playlist", What::Smart(_) => NEW_SMART }, matches!(what, What::Smart(_)));
         if let Some(f) = &at.folder { self.open_folders.insert(f.clone()); }
         let id = self.home.own.add(name, what, &at);
         if !tracks.is_empty() { let rows = self.rows_of(tracks); self.home.own.put_in(&id, &rows, None); }
         self.reveal_branch(&id);
         self.in_tree = true;
-        self.rename = Some(Rename { id: id.clone(), text: name.into(), new: true });
+        if !smart { self.rename = Some(Rename { id: id.clone(), text: name.into(), new: true }); }
         if smart {
             self.show_list(Some(id.clone()));
-            self.rules = Some(Rules { id, shown: Smart::default(), now: Smart { any: false, rules: vec![Rule::Text { of: Word::Folder, not: false, text: String::new() }] } });
+            self.rules = Some(Rules { id, name: String::new(), auto: true, fresh: true, shown: Smart::default(), now: Smart { any: false, rules: vec![Rule::Text { of: Word::Folder, not: false, text: String::new() }] } });
         }
     }
     pub(super) fn start_rename(&mut self, b: &Branch) { if let Some(id) = &b.id { self.rename = Some(Rename { id: id.clone(), text: b.name.clone(), new: true }); } }
@@ -129,7 +133,8 @@ impl App {
     pub(super) fn edit(&mut self, b: &Branch) {
         let Some(id) = b.id.clone() else { return };
         let Some(Node { what: What::Smart(s), .. }) = self.home.own.find(&id) else { return };
-        self.rules = Some(Rules { id: id.clone(), shown: s.clone(), now: s.clone() });
+        let auto = b.name == s.name(self.set.keys) || b.name == NEW_SMART;
+        self.rules = Some(Rules { id: id.clone(), name: b.name.clone(), auto, fresh: false, shown: s.clone(), now: s.clone() });
         self.show_list(Some(id));
     }
     /// A playlist or folder of the other library, copied into yours.
@@ -244,7 +249,7 @@ impl App {
         match b.kind {
             Kind::Folder => { self.new_menu(ui, Place { folder: Some(id.clone()), before: None }); ui.separator(); }
             Kind::Smart => {
-                if ui.button("Edit rules…").clicked() { self.edit(b); }
+                if ui.button("Edit rules and name…").clicked() { self.edit(b); }
                 if ui.button("Make a playlist of it").on_hover_text("With the tracks that fit now, to change by hand").clicked() {
                     let rows = self.home.tracks(Some(&id)).unwrap_or_default();
                     let new = self.home.own.bring(Bring::List(b.name.clone(), rows), &Place { folder: b.parent.clone(), before: b.next.clone() });
@@ -253,7 +258,7 @@ impl App {
             }
             _ => {}
         }
-        if ui.button("Rename").on_hover_text("F2, or a double-click").clicked() { self.start_rename(b); }
+        if ui.button("Rename").on_hover_text(if b.kind == Kind::Smart { "F2, or a double-click to change the rules as well" } else { "F2, or a double-click" }).clicked() { self.start_rename(b); }
         if ui.button("Duplicate").clicked() { self.home.own.copy(&id); }
         if ui.button("Delete").clicked() { self.delete(b); }
     }
@@ -272,6 +277,9 @@ impl App {
             ScrollArea::vertical().max_height(380.0).show(ui, |ui| for (id, name) in all { if ui.button(name).clicked() { self.add_to(&id, &l); } });
         });
         if self.own_list().is_some() && ui.button("Remove from this playlist").on_hover_text("Delete").clicked() { self.take_out(); }
+        let mut go = None;
+        containers::menu::SubMenuButton::new("Auto hot cues").config(containers::menu::MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside)).ui(ui, |ui| go = self.auto_choices(ui));
+        if let Some(replace) = go { let rows = self.rows_of(&l); self.auto_rows(v, rows, replace); ui.close(); }
         ui.separator();
         if crate::cues::marks(&row.path).is_some() && ui.button("Use the library's cues again").on_hover_text("Forgets the cues you set in SpectreDeck for these tracks. Counts when you load a track again.").clicked() {
             for r in self.rows_of(&l) { crate::cues::drop_ours(&r.path); }
@@ -287,11 +295,21 @@ impl App {
 
     // --- smart lists
     pub(super) fn edit_rules(&mut self, ctx: &Context) {
-        let Some(Rules { id, shown, now: mut s }) = self.rules.take() else { return };
-        let Some(name) = self.home.own.find(&id).map(|n| n.name.clone()) else { return };
+        let Some(Rules { id, shown, now: mut s, mut name, mut auto, fresh }) = self.rules.take() else { return };
+        if self.home.own.find(&id).is_none() { return; }
         let (mut open, mut done, mut cancel) = (true, false, false);
-        Window::new(RichText::new(format!("Smart list: {name}")).font(bold(16.0))).id(Id::new("rules")).open(&mut open).collapsible(false).resizable(false).default_pos(pos2(ctx.content_rect().center().x - 300.0, 110.0)).show(ctx, |ui| {
+        Window::new(RichText::new("Smart list").font(bold(16.0))).id(Id::new("rules")).open(&mut open).collapsible(false).resizable(false).default_pos(pos2(ctx.content_rect().center().x - 300.0, 110.0)).show(ctx, |ui| {
             ui.set_width(600.0);
+            ui.horizontal(|ui| {
+                ui.label("Name");
+                let made = s.name(self.set.keys);
+                if auto { name = made.clone(); }
+                let e = ui.add(TextEdit::singleline(&mut name).hint_text(if made.is_empty() { NEW_SMART } else { &made }).desired_width(440.0));
+                // Emptied, it follows the rules again.
+                if e.changed() { auto = name.trim().is_empty(); }
+                e.on_hover_text("Made from the rules, unless you type one");
+            });
+            ui.add_space(6.0);
             ui.horizontal(|ui| { ui.label("Tracks that fit"); ui.selectable_value(&mut s.any, false, "all rules"); ui.selectable_value(&mut s.any, true, "any rule"); });
             ui.add_space(6.0);
             let mut gone = None;
@@ -311,7 +329,7 @@ impl App {
         });
         let here = self.open_list.as_ref() == Some(&id);
         if done || cancel || !open {
-            if !cancel { self.home.own.set_smart(&id, s); }
+            if cancel && fresh { self.home.own.delete(&id); } else if !cancel { self.home.own.set_smart(&id, s, &name); }
             if here { self.refresh(); }
             return;
         }
@@ -322,7 +340,7 @@ impl App {
             self.filter();
             self.files.check(self.rows.iter().map(|r| r.path.clone()).collect());
         }
-        self.rules = Some(Rules { id, shown: s.clone(), now: s });
+        self.rules = Some(Rules { id, shown: s.clone(), now: s, name, auto, fresh });
     }
 
     // --- files from outside

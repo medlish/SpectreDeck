@@ -63,16 +63,25 @@ In a session both of you have the same grid, whoever corrects it, and it is save
 | Select several tracks | Ctrl or SHIFT with a click, Ctrl A for all |
 | Copy a playlist or a whole folder from rekordbox or VirtualDJ | Right-click it and choose **Copy to SpectreDeck**, or drag it there. The copy is independent from then on |
 | Change the order | Sort by #, then drag the tracks. Playlists and folders can be dragged as well |
-| Rename | F2 or right-click |
+| Rename | F2, right-click, or a double-click. For a smart list the double-click opens its rules and its name |
 | Take tracks out of a playlist | Delete. The files stay where they are |
 | Undo | Ctrl Z, up to 30 steps |
 | Add music files that no DJ program knows | Drop files or folders from Windows onto the browser, or use the + menu. Title, artist, key and tempo are read from the files, and SpectreDeck measures the tempo where there is none |
 
-**Smart lists** fill themselves. Give them one or more rules, for example *genre contains drum* and *BPM from 170 to 176* and *key goes with 8A*. There are rules for title, artist, genre, folder, tempo, year, length, rating, key, when a track was added, and whether it has hot cues. They look through your whole collection, whichever program it came from, and are always up to date. While you edit the rules you see how many tracks fit.
+**Smart lists** fill themselves. Give them one or more rules, for example *genre contains drum* and *BPM from 170 to 176* and *key goes with 8A*. There are rules for title, artist, genre, folder, tempo, year, length, rating, key, when a track was added, and whether it has hot cues. They look through your whole collection, whichever program it came from, and are always up to date. While you edit the rules you see how many tracks fit. A smart list is named after its rules (*Drum, 170–176 BPM*) unless you type a name yourself.
 
 The library is one file, `%APPDATA%\SpectreDeck\library.json`, with the version before it as `library.backup.json`.
 
 **Your cues.** Hot cues and memory cues that you set or delete are kept in `%APPDATA%\SpectreDeck\cues.jsonl`. From then on, that track uses these in place of the ones in rekordbox or VirtualDJ. In a session they are saved on the computer of the DJ who changes them. To go back to the ones from your library, right-click the track, choose **Use the library's cues again**, and load it again.
+
+**Phrases.** SpectreDeck finds the parts of a track and marks them along the bottom of the waveforms: blue is a break, orange a build-up, red a drop, grey the intro and the outro. Dark red means that the track is loud from its very start. The big waveform also counts the beats to the next part, for example *DROP in 32*. This needs a correct beat grid, and follows when you correct it. It goes by the bass: a drop is where the bass comes back. In music without that, take the marks as a hint. You can switch them off under Preferences, View.
+
+**Auto hot cues.** Press **AUTO** below the small waveform of a deck, or select tracks in the list, right-click and choose **Auto hot cues**. There you choose the places: on the drop, 64 or 32 beats before a drop, where a break begins, on the first beat.
+
+- **Fill free pads** leaves your own hot cues alone and skips places that have one.
+- **Replace all hot cues** starts afresh.
+
+At most 8 are set. If there are more places, the drops after the longest breaks come first. **Undo** in the message at the top (or Ctrl Z) takes it back, also for many tracks at once. Compared with the hot cues a DJ had set by hand, the standard places hit about half of them to the beat, so look them over before you rely on them. Nothing is written to rekordbox or VirtualDJ.
 
 **Reading the waveform.** Bass is red, the middle green and the hi-hats blue, as in rekordbox's RGB view. A kick is pure red, and everything at once is pink to white.
 

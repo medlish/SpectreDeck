@@ -10,6 +10,7 @@ pub mod app;
 #[cfg(windows)]
 pub mod asio;
 pub mod audio;
+pub mod autocue;
 pub mod beats;
 pub mod book;
 pub mod control;
@@ -29,6 +30,7 @@ pub mod net;
 pub mod node;
 pub mod own;
 pub mod partner;
+pub mod phrases;
 pub mod players;
 pub mod preview;
 pub mod rbmidi;

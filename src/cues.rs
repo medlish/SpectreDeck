@@ -45,6 +45,13 @@ pub fn keep(t: &Track, path: &str, hot: &[Option<HotCue>; HOTS], memory: &[Mem])
     let hot = hot.iter().enumerate().filter_map(|(slot, h)| h.map(|h| Hot { slot, start: h.start, end: h.end, rgb: h.rgb, name: t.meta.cue_name(slot, &h).into() })).collect();
     STORE.lock().get_or_insert_with(Default::default).put(Kept { id: name(t.id), path: path.into(), title: t.meta.title.clone(), cues: Some((hot, memory.to_vec())) });
 }
+/// What was kept about a track before something changed it.
+pub struct Before(Kept);
+pub fn before(t: &Track, path: &str) -> Before {
+    let old = STORE.lock().as_ref().and_then(|s| s.book.get(&name(t.id)).cloned());
+    Before(old.unwrap_or(Kept { id: name(t.id), path: path.into(), title: t.meta.title.clone(), cues: None }))
+}
+pub fn put_back(l: Vec<Before>) { if let Some(s) = &mut *STORE.lock() { for b in l { s.put(b.0); } } }
 /// Back to the cues of the library. True if there was something of ours.
 pub fn drop_ours(path: &str) -> bool {
     let mut s = STORE.lock();
@@ -57,7 +64,7 @@ pub fn drop_ours(path: &str) -> bool {
 pub fn apply(id: u64, m: &mut TrackMeta) {
     let Some((hot, memory)) = STORE.lock().as_ref().and_then(|s| s.book.get(&name(id))?.cues.clone()) else { return };
     (m.hot, m.names, m.memory) = ([None; HOTS], Default::default(), memory);
-    for h in hot { m.names[h.slot] = h.name; m.hot[h.slot] = Some(HotCue { start: h.start, end: h.end, rgb: h.rgb }); }
+    for h in hot { m.names[h.slot] = h.name; m.hot[h.slot] = Some(HotCue { start: h.start, end: h.end, rgb: h.rgb, spot: None }); }
 }
 /// Your cues for the track list, if this track has any of ours.
 pub fn marks(path: &str) -> Option<Vec<Mark>> {

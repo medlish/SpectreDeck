@@ -17,7 +17,7 @@ pub static LIMIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::n
 pub fn wanted(seconds: f64) -> bool { let m = LIMIT.load(std::sync::atomic::Ordering::Relaxed); m == 0 || seconds <= m as f64 * 60.0 }
 
 /// Raised when the measuring gets better: older results are then made anew.
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Found {

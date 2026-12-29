@@ -85,6 +85,8 @@ pub enum Input {
     LoadFailed(usize),
     /// Corrects the beat grid of this deck's track, if it is still this one.
     Grid(usize, u64, Edit),
+    /// All hot cues of this deck's track at once, if it is still this one.
+    HotCues(usize, u64, [Option<HotCue>; HOTS]),
     /// Instant doubles: the first deck gets the second one's track, at the same place.
     Double(usize, usize),
     /// A track that arrived from the other DJ.
@@ -299,6 +301,13 @@ impl Core {
         let Some(t) = &self.tracks[d] else { return Default::default() };
         self.hot.get(&t.id).copied().unwrap_or(t.meta.hot)
     }
+    /// Other hot cues for the track on this deck: for the other DJ as well, and to be kept.
+    fn set_hot(&mut self, d: usize, hot: [Option<HotCue>; HOTS]) {
+        let Some(track) = self.tracks[d].as_ref().map(|t| t.id) else { return };
+        self.hot.insert(track, hot);
+        if self.connected { self.out.push(Out::Net(Msg::Hot { track, cues: hot })); }
+        self.keep_cues(d);
+    }
     fn keep_cues(&mut self, d: usize) { if let Some(t) = self.tracks[d].clone() { let c = (self.hot_of(d), self.mem_of(d)); self.out.push(Out::Cues(t, c.0, c.1)); } }
     pub fn mem_of(&self, d: usize) -> std::sync::Arc<Vec<Mem>> { self.tracks[d].as_ref().and_then(|t| self.mem.get(&t.id)).cloned().unwrap_or_default() }
     fn set_mem(&mut self, track: u64, mut list: Vec<Mem>) {
@@ -485,6 +494,7 @@ impl Core {
                 if s.tempo != self.decks[d].tempo { self.unpick(Action::Tempo(d)); }
                 self.commit(d, s, true, now);
             }
+            Input::HotCues(d, track, hot) => if d < DECKS && self.tracks[d].as_ref().map_or(false, |t| t.id == track) { self.set_hot(d, hot); },
             Input::Grid(d, track, e) => if d < DECKS && self.decks[d].track == track { self.correct(d, e, now); },
             Input::Arrived(t) => {
                 // Corrected while it was on its way.
@@ -918,7 +928,7 @@ impl Core {
                 }
             }
             Action::HotCue(_, i) => {
-                let Some(track) = self.tracks[d].as_ref().map(|t| t.id) else { return };
+                if self.tracks[d].is_none() { return; }
                 if i >= HOTS { return; }
                 let mut hot = self.hot_of(d);
                 if !down {
@@ -945,10 +955,8 @@ impl Core {
                         let mut p = s.pos;
                         if s.quantize { if let Some(g) = self.grid(d) { p = g.time_of(g.beat_at(p).round()); } }
                         const C: [[u8; 3]; 8] = [[40, 226, 20], [48, 90, 255], [255, 140, 0], [255, 18, 123], [0, 224, 255], [180, 50, 255], [195, 175, 4], [224, 40, 35]];
-                        hot[i] = Some(HotCue { start: p, end: None, rgb: C[i % 8] });
-                        self.hot.insert(track, hot);
-                        if self.connected { self.out.push(Out::Net(Msg::Hot { track, cues: hot })); }
-                        self.keep_cues(d);
+                        hot[i] = Some(HotCue { start: p, end: None, rgb: C[i % 8], spot: None });
+                        self.set_hot(d, hot);
                     }
                 }
             }
@@ -956,9 +964,7 @@ impl Core {
                 if !down || i >= HOTS { return; }
                 let mut hot = self.hot_of(d);
                 hot[i] = None;
-                self.hot.insert(s.track, hot);
-                if self.connected { self.out.push(Out::Net(Msg::Hot { track: s.track, cues: hot })); }
-                self.keep_cues(d);
+                self.set_hot(d, hot);
             }
             Action::Sync(_) => {
                 if !down { return; }

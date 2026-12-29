@@ -13,27 +13,33 @@ pub struct Envelope {
     pub bands: [Vec<f32>; 6],
 }
 
+/// How loud bass, mids and highs are, in steps of about 2.5 ms, and the seconds per step.
+pub fn loudness(audio: &[f32], rate: f64) -> (f64, [Vec<f32>; 3]) {
+    let step = (rate / 400.0).round().max(1.0) as usize;
+    let hop = step as f64 / rate;
+    let k = |f: f64| (1.0 - (-std::f64::consts::TAU * f / rate).exp()) as f32;
+    let (kl, kh) = (k(140.0), k(3000.0));
+    let (mut l1, mut l2, mut l3, mut h1) = (0f32, 0f32, 0f32, 0f32);
+    // Loudness follows a rise at once and falls slowly, else every wave of a
+    // bass note would count as an attack of its own.
+    let fall = [0.030, 0.015, 0.008].map(|s: f64| (-hop / s).exp() as f32);
+    let mut held = [0f32; 3];
+    let mut loud: [Vec<f32>; 3] = Default::default();
+    for c in audio.chunks_exact(step * 2) {
+        let mut m = [0f32; 3];
+        for f in c.chunks_exact(2) {
+            let x = (f[0] + f[1]) * 0.5;
+            l1 += (x - l1) * kl; l2 += (l1 - l2) * kl; l3 += (l2 - l3) * kl; h1 += (x - h1) * kh;
+            m[0] = m[0].max(l3.abs()); m[1] = m[1].max((h1 - l1).abs()); m[2] = m[2].max((x - h1).abs());
+        }
+        for b in 0..3 { held[b] = m[b].max(held[b] * fall[b]); loud[b].push(held[b]); }
+    }
+    (hop, loud)
+}
+
 impl Envelope {
     pub fn of(audio: &[f32], rate: f64) -> Self {
-        let step = (rate / 400.0).round().max(1.0) as usize;
-        let hop = step as f64 / rate;
-        let k = |f: f64| (1.0 - (-std::f64::consts::TAU * f / rate).exp()) as f32;
-        let (kl, kh) = (k(140.0), k(3000.0));
-        let (mut l1, mut l2, mut l3, mut h1) = (0f32, 0f32, 0f32, 0f32);
-        // Loudness follows a rise at once and falls slowly, else every wave of a
-        // bass note would count as an attack of its own.
-        let fall = [0.030, 0.015, 0.008].map(|s: f64| (-hop / s).exp() as f32);
-        let mut held = [0f32; 3];
-        let mut loud: [Vec<f32>; 3] = Default::default();
-        for c in audio.chunks_exact(step * 2) {
-            let mut m = [0f32; 3];
-            for f in c.chunks_exact(2) {
-                let x = (f[0] + f[1]) * 0.5;
-                l1 += (x - l1) * kl; l2 += (l1 - l2) * kl; l3 += (l2 - l3) * kl; h1 += (x - h1) * kh;
-                m[0] = m[0].max(l3.abs()); m[1] = m[1].max((h1 - l1).abs()); m[2] = m[2].max((x - h1).abs());
-            }
-            for b in 0..3 { held[b] = m[b].max(held[b] * fall[b]); loud[b].push(held[b]); }
-        }
+        let (hop, loud) = loudness(audio, rate);
         let rise = |v: &Vec<f32>| -> Vec<f32> {
             let mut s = v.clone();
             s.sort_by(f32::total_cmp);
