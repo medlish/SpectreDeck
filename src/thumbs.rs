@@ -36,6 +36,11 @@ type Done = (String, Vec<[u8; 4]>, Option<ColorImage>);
 
 pub struct Thumbs { ask: Sender<Job>, done: Receiver<Done>, have: HashMap<String, Option<Thumb>> }
 
+/// A picture from an image file, or the artwork inside a music file.
+pub fn picture(p: &Path) -> Option<Vec<u8>> {
+    let b = if crate::tags::is_music(p) { crate::tags::read(p).art } else { std::fs::read(p).ok()? };
+    (!b.is_empty()).then_some(b)
+}
 /// The loudest column of each stretch, as rekordbox's preview does it.
 pub fn shrink(w: &[[u8; 4]], n: usize) -> Vec<[u8; 4]> {
     if w.is_empty() { return vec![]; }
@@ -58,7 +63,7 @@ impl Thumbs {
                 WaveSrc::Audio(p, s) => audio_wave(&p, s as f64),
                 WaveSrc::None => vec![],
             };
-            let art = art.and_then(|p| std::fs::read(p).ok()).filter(|b| b.len() < 20_000_000).and_then(|b| image::load_from_memory(&b).ok()).map(|i| {
+            let art = art.and_then(|p| picture(&p)).filter(|b| b.len() < 20_000_000).and_then(|b| image::load_from_memory(&b).ok()).map(|i| {
                 let i = i.resize_to_fill(96, 96, image::imageops::FilterType::Triangle).to_rgba8();
                 ColorImage::from_rgba_unmultiplied([96, 96], &i)
             });

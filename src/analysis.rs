@@ -1,10 +1,10 @@
 //! What SpectreDeck measured by itself, for tracks that no library has analysed,
 //! and the beat grids you corrected by hand. Both are kept in files of our own, one
 //! line of JSON per track. The libraries of other programs are only read.
-use crate::{beats, decode, model::{Grid, Slim}, thumbs};
+use crate::{beats, book::{path_key, Book, Entry}, decode, model::{Grid, Slim}, thumbs};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
-use std::{collections::{HashMap, HashSet}, io::Write, path::{Path, PathBuf}};
+use std::{collections::HashMap, path::{Path, PathBuf}};
 
 /// Every track gets one tempo from start to end, also where its library lets it
 /// change from beat to beat. A setting.
@@ -51,38 +51,14 @@ impl Found {
     fn sane(&self) -> bool { self.v == VERSION && (self.bpm == 0.0 || (20.0..=400.0).contains(&self.bpm)) && (0.0..=3.0).contains(&self.at) && self.bar <= 4 }
 }
 
-/// All readable lines. One that a crash cut short is skipped; the last one for a
-/// track counts.
-fn lines<T: serde::de::DeserializeOwned>(file: &Path) -> Vec<T> {
-    std::fs::read(file).unwrap_or_default().split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).collect()
-}
-fn append(file: &Path, x: &impl Serialize) {
-    let Ok(mut line) = serde_json::to_vec(x) else { return };
-    // Starts with a line break as well, in case the last line was cut short.
-    line.insert(0, b'\n'); line.push(b'\n');
-    let _ = file.parent().map(std::fs::create_dir_all);
-    let _ = std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut o| o.write_all(&line));
-}
-
-#[derive(Default)]
-struct Store { file: Option<PathBuf>, have: HashMap<String, Found> }
-static STORE: parking_lot::Mutex<Option<Store>> = parking_lot::Mutex::new(None);
-
-impl Store {
-    fn open(file: PathBuf) -> Self {
-        let have = lines::<Found>(&file).into_iter().filter(Found::sane).map(|f| (f.path.clone(), f)).collect();
-        Self { file: Some(file), have }
-    }
-    fn add(&mut self, f: Found) {
-        if let Some(p) = &self.file { append(p, &f); }
-        self.have.insert(f.path.clone(), f);
-    }
-}
+impl Entry for Found { fn id(&self) -> &str { &self.path } fn is_sane(&self) -> bool { self.sane() } }
+static STORE: parking_lot::Mutex<Option<Book<Found>>> = parking_lot::Mutex::new(None);
 
 /// Keep everything in this folder from now on. Without it, it lasts until the end.
 pub fn open(folder: &Path) {
-    *STORE.lock() = Some(Store::open(folder.join("analysis.jsonl")));
+    *STORE.lock() = Some(Book::open(folder.join("analysis.jsonl")));
     *HAND.lock() = Some(Hand::open(folder.join("grids.jsonl")));
+    crate::cues::open(folder);
 }
 
 /// A beat grid corrected by hand. It belongs to the sound, so it is found again
@@ -91,48 +67,42 @@ pub fn open(folder: &Path) {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Fixed { id: String, /** Where the file was, for the tempo in the track list. */ path: String, title: String, /** None: put back to what it was. */ grid: Option<Slim> }
 #[derive(Default)]
-struct Hand { file: Option<PathBuf>, have: HashMap<String, Fixed>, /** Tempos by path. */ bpm: HashMap<String, f64>, unsaved: HashSet<String> }
+struct Hand { book: Book<Fixed>, /** Tempos by path. */ bpm: HashMap<String, f64> }
+impl Entry for Fixed { fn id(&self) -> &str { &self.id } fn is_sane(&self) -> bool { self.grid.as_ref().map_or(true, Slim::is_sane) } }
 static HAND: parking_lot::Mutex<Option<Hand>> = parking_lot::Mutex::new(None);
 fn name(id: u64) -> String { format!("{id:016x}") }
 
 impl Hand {
     fn open(file: PathBuf) -> Self {
-        let mut h = Self { file: Some(file.clone()), ..Default::default() };
-        for f in lines::<Fixed>(&file) { if f.grid.as_ref().map_or(true, Slim::is_sane) { h.put(f); } }
-        h
+        let book = Book::<Fixed>::open(file);
+        let bpm = book.all().filter_map(|f| Some((path_key(&f.path), f.grid.as_ref()?.bpm))).collect();
+        Self { book, bpm }
     }
     fn put(&mut self, mut f: Fixed) {
         // A track that came from the other DJ has no path here; an older one stays.
-        if f.path.is_empty() { if let Some(o) = self.have.get(&f.id) { f.path = o.path.clone(); } }
-        if !f.path.is_empty() { match &f.grid { Some(g) => { self.bpm.insert(f.path.clone(), g.bpm); } None => { self.bpm.remove(&f.path); } } }
-        self.have.insert(f.id.clone(), f);
-    }
-    fn save(&mut self) {
-        let Some(p) = &self.file else { return };
-        for id in self.unsaved.drain() { if let Some(f) = self.have.get(&id) { append(p, f); } }
+        if f.path.is_empty() { if let Some(o) = self.book.get(&f.id) { f.path = o.path.clone(); } }
+        if !f.path.is_empty() { match &f.grid { Some(g) => { self.bpm.insert(path_key(&f.path), g.bpm); } None => { self.bpm.remove(&path_key(&f.path)); } } }
+        self.book.put(f);
     }
 }
 
 /// Remember a corrected grid; `save` writes it down.
 pub fn fix(id: u64, path: &str, title: &str, grid: Option<Slim>) {
-    let mut h = HAND.lock();
-    let h = h.get_or_insert_with(Default::default);
-    h.put(Fixed { id: name(id), path: path.into(), title: title.into(), grid });
-    h.unsaved.insert(name(id));
+    HAND.lock().get_or_insert_with(Default::default).put(Fixed { id: name(id), path: path.into(), title: title.into(), grid });
 }
-pub fn fixed(id: u64) -> Option<Slim> { HAND.lock().as_ref()?.have.get(&name(id))?.grid.clone() }
+pub fn fixed(id: u64) -> Option<Slim> { HAND.lock().as_ref()?.book.get(&name(id))?.grid.clone() }
 /// The tempo of a corrected grid, for the track list.
-pub fn fixed_bpm(path: &str) -> Option<f64> { HAND.lock().as_ref()?.bpm.get(path).copied() }
-/// Write down what is new. One correction often takes many clicks, so this is
+pub fn fixed_bpm(path: &str) -> Option<f64> { HAND.lock().as_ref()?.bpm.get(&path_key(path)).copied() }
+/// Write down what is new, cues as well. One correction often takes many clicks, so this is
 /// called once a second and at the end.
-pub fn save() { if let Some(h) = &mut *HAND.lock() { h.save(); } }
+pub fn save() { if let Some(h) = &mut *HAND.lock() { h.book.save(); } crate::cues::save(); }
 
 /// The tempo measured earlier, without looking at the track's file.
-pub fn bpm(path: &str) -> Option<f64> { STORE.lock().as_ref()?.have.get(path).map(|f| f.bpm).filter(|b| *b > 0.0) }
+pub fn bpm(path: &str) -> Option<f64> { STORE.lock().as_ref()?.get(path).map(|f| f.bpm).filter(|b| *b > 0.0) }
 
 /// What was measured earlier, if it is still the same file.
 pub fn known(path: &Path) -> Option<Found> {
-    let f = STORE.lock().as_ref()?.have.get(&*path.to_string_lossy()).cloned()?;
+    let f = STORE.lock().as_ref()?.get(&path.to_string_lossy()).cloned()?;
     (path.metadata().ok()?.len() == f.size).then_some(f)
 }
 
@@ -140,13 +110,16 @@ pub fn known(path: &Path) -> Option<Found> {
 pub fn of(path: &Path, audio: &[f32], rate: f64) -> Found {
     if let Some(f) = known(path) { return f; }
     let f = Found::measure(&path.to_string_lossy(), path.metadata().map_or(0, |m| m.len()), audio, rate);
-    STORE.lock().get_or_insert_with(Default::default).add(f.clone());
+    let mut s = STORE.lock();
+    let s = s.get_or_insert_with(Default::default);
+    s.put(f.clone()); s.save();
     f
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     #[test]
     fn corrections_are_kept_and_can_be_taken_back() {
         let dir = std::env::temp_dir().join(format!("spectredeck-hand-{}", std::process::id()));
@@ -156,19 +129,19 @@ mod tests {
         let f = |id: u64, path: &str, grid| Fixed { id: name(id), path: path.into(), title: "T".into(), grid };
         let mut h = Hand::open(file.clone());
         // Many clicks, one line.
-        for i in 0..50 { h.put(f(1, "a.mp3", g(120.0 + i as f64))); h.unsaved.insert(name(1)); }
-        h.save(); h.save();
-        assert_eq!(lines::<Fixed>(&file).len(), 1);
-        h.put(f(2, "b.mp3", g(100.0))); h.unsaved.insert(name(2));
-        h.put(f(3, "c.mp3", Some(Slim { bpm: 9e9, ..Default::default() }))); h.unsaved.insert(name(3));
-        h.save();
+        for i in 0..50 { h.put(f(1, "a.mp3", g(120.0 + i as f64))); }
+        h.book.save(); h.book.save();
+        assert_eq!(std::fs::read_to_string(&file).unwrap().split_whitespace().count(), 1);
+        h.put(f(2, "b.mp3", g(100.0)));
+        h.put(f(3, "c.mp3", Some(Slim { bpm: 9e9, ..Default::default() })));
+        h.book.save();
         let mut h = Hand::open(file.clone());
-        assert_eq!((h.have.len(), h.bpm.get("a.mp3"), &h.have[&name(1)].grid), (2, Some(&169.0), &g(169.0)));
+        assert_eq!((h.book.all().count(), h.bpm.get("a.mp3"), &h.book.get(&name(1)).unwrap().grid), (2, Some(&169.0), &g(169.0)));
         // The other DJ corrects it too: our path stays known.
         h.put(f(1, "", g(170.0))); assert_eq!(h.bpm["a.mp3"], 170.0);
-        h.put(f(1, "a.mp3", None)); h.unsaved.insert(name(1)); h.save();
+        h.put(f(1, "a.mp3", None)); h.book.save();
         let h = Hand::open(file);
-        assert!(h.have[&name(1)].grid.is_none() && !h.bpm.contains_key("a.mp3") && h.bpm.len() == 1);
+        assert!(h.book.get(&name(1)).unwrap().grid.is_none() && !h.bpm.contains_key("a.mp3") && h.bpm.len() == 1);
         let _ = std::fs::remove_dir_all(dir);
     }
     #[test]
@@ -178,17 +151,18 @@ mod tests {
         let file = dir.join("analysis.jsonl");
         let audio = beats::tests::loop_at(128.0, 0.2, 40.0);
         let a = Found::measure("a.mp3", 5, &audio, 44100.0);
-        let mut s = Store::open(file.clone());
-        s.add(a.clone());
+        let mut s = Book::<Found>::open(file.clone());
+        s.put(a.clone()); s.save();
         // A crash in the middle of a line must cost that line only.
         std::fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(b"{\"path\":\"b.mp").unwrap();
-        let mut s = Store::open(file.clone());
-        assert_eq!(s.have.len(), 1);
-        s.add(Found { path: "c.mp3".into(), ..a.clone() });
-        s.add(Found { path: "old.mp3".into(), v: VERSION - 1, ..a.clone() });
-        let s = Store::open(file);
-        assert_eq!(s.have.get("a.mp3"), Some(&a));
-        assert!(s.have.contains_key("c.mp3") && !s.have.contains_key("old.mp3"));
+        let mut s = Book::<Found>::open(file.clone());
+        assert_eq!(s.all().count(), 1);
+        s.put(Found { path: "c.mp3".into(), ..a.clone() });
+        s.put(Found { path: "old.mp3".into(), v: VERSION - 1, ..a.clone() });
+        s.save();
+        let s = Book::<Found>::open(file);
+        assert_eq!(s.get("a.mp3"), Some(&a));
+        assert!(s.get("c.mp3").is_some() && s.get("old.mp3").is_none());
         assert_eq!(a.wave().len(), thumbs::COLS);
         assert_eq!(a.bpm, 128.0);
         let g = a.grid(40.0);

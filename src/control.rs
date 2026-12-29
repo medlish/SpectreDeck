@@ -134,6 +134,8 @@ pub enum Out {
     Egg(usize, Egg),
     /// A beat grid was corrected by hand (or, without one, put back).
     Fixed(TrackRef),
+    /// You changed the cues of this track.
+    Cues(TrackRef, [Option<HotCue>; HOTS], std::sync::Arc<Vec<Mem>>),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -297,6 +299,7 @@ impl Core {
         let Some(t) = &self.tracks[d] else { return Default::default() };
         self.hot.get(&t.id).copied().unwrap_or(t.meta.hot)
     }
+    fn keep_cues(&mut self, d: usize) { if let Some(t) = self.tracks[d].clone() { let c = (self.hot_of(d), self.mem_of(d)); self.out.push(Out::Cues(t, c.0, c.1)); } }
     pub fn mem_of(&self, d: usize) -> std::sync::Arc<Vec<Mem>> { self.tracks[d].as_ref().and_then(|t| self.mem.get(&t.id)).cloned().unwrap_or_default() }
     fn set_mem(&mut self, track: u64, mut list: Vec<Mem>) {
         list.sort_by(|a, b| a.start.total_cmp(&b.start));
@@ -445,6 +448,9 @@ impl Core {
                 self.commit(d, s, true, now);
             }
             Input::Loaded(d, t) => {
+                // Freshly loaded, it has your saved cues. In a session, those that both of
+                // you have now stay.
+                if !self.connected { self.hot.remove(&t.id); self.mem.remove(&t.id); }
                 self.remember(t.clone());
                 // The other DJ may still have it from before, with another grid.
                 let g = Regrid { ver: self.next_ver(), peer: self.peer, grid: Slim::of(&t.meta.grid), base: t.meta.base.clone(), fresh: false };
@@ -942,6 +948,7 @@ impl Core {
                         hot[i] = Some(HotCue { start: p, end: None, rgb: C[i % 8] });
                         self.hot.insert(track, hot);
                         if self.connected { self.out.push(Out::Net(Msg::Hot { track, cues: hot })); }
+                        self.keep_cues(d);
                     }
                 }
             }
@@ -951,6 +958,7 @@ impl Core {
                 hot[i] = None;
                 self.hot.insert(s.track, hot);
                 if self.connected { self.out.push(Out::Net(Msg::Hot { track: s.track, cues: hot })); }
+                self.keep_cues(d);
             }
             Action::Sync(_) => {
                 if !down { return; }
@@ -1045,13 +1053,14 @@ impl Core {
                 if list.iter().any(|m| (m.start - start).abs() < 0.005 && m.end.is_some() == end.is_some()) || list.len() >= MEMS { return; }
                 list.push(Mem { start, end, name: String::new() });
                 self.set_mem(s.track, list);
+                self.keep_cues(d);
             }
             Action::MemDelete(_) => {
                 if !down { return; }
                 let mut list = self.mem_of(d).to_vec();
                 let near = |p: f64| list.iter().position(|m| (m.start - p).abs() < 0.02);
                 match near(s.pos).or_else(|| near(s.cue)) {
-                    Some(i) => { list.remove(i); self.set_mem(s.track, list); }
+                    Some(i) => { list.remove(i); self.set_mem(s.track, list); self.keep_cues(d); }
                     None => self.out.push(Out::Notice("Call up a memory cue first, then delete it.".into())),
                 }
             }

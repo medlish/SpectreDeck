@@ -102,15 +102,16 @@ pub fn decode(bytes: Arc<[u8]>, ext: &str) -> Result<(Vec<f32>, f64)> {
 pub fn waveform(audio: &[f32], rate: f64) -> Vec<[u8; 4]> {
     let step = rate / WAVE_HZ;
     let n = audio.len() / 2;
-    let k = |f: f64| (1.0 - (-std::f64::consts::TAU * f / rate).exp()) as f32;
-    let (kl, kh) = (k(180.0), k(2500.0));
-    let (mut l1, mut l2, mut h1) = (0f32, 0f32, 0f32);
+    // The band edges and the weights are fitted to rekordbox's own colours (40 tracks,
+    // on average 0.6 of its 7 steps apart): bass is red, the voice range green, hats blue.
+    let k = [100.0, 800.0, 3200.0, 6400.0].map(|f: f64| (1.0 - (-std::f64::consts::TAU * f / rate).exp()) as f32);
+    let mut low = [[0f32; 2]; 4];
     let mut out = Vec::with_capacity((n as f64 / step) as usize + 1);
     let (mut m, mut peak, mut edge) = ([0f32; 3], 0f32, step);
     for i in 0..n {
         let x = (audio[2 * i] + audio[2 * i + 1]) * 0.5;
-        l1 += (x - l1) * kl; l2 += (l1 - l2) * kl; h1 += (x - h1) * kh;
-        m[0] = m[0].max(l2.abs() * 1.3); m[1] = m[1].max((h1 - l2).abs() * 0.8); m[2] = m[2].max((x - h1).abs() * 1.7);
+        for (s, k) in low.iter_mut().zip(k) { s[0] += (x - s[0]) * k; s[1] += (s[0] - s[1]) * k; }
+        m[0] = m[0].max(low[0][1].abs()); m[1] = m[1].max((low[3][1] - low[1][1]).abs() * 0.42); m[2] = m[2].max((x - low[2][1]).abs() * 0.76);
         peak = peak.max(x.abs());
         if i as f64 >= edge {
             let top = m[0].max(m[1]).max(m[2]).max(1e-6);

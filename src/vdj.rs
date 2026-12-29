@@ -26,6 +26,11 @@ struct Song {
     title: String,
     artist: String,
     key: String,
+    genre: String,
+    year: i64,
+    rating: i64,
+    /// Day it was first seen, counted from 1970.
+    added: i64,
     bpm: f64,
     length: f64,
     /// The downbeat anchor, in seconds, from the Scan — where a beat sits.
@@ -67,10 +72,13 @@ fn parse(text: &str) -> (HashMap<String, Song>, Vec<String>) {
             Ok(XmlEvent::StartElement { name, attributes, .. }) => {
                 let at = |k: &str| attributes.iter().find(|a| a.name.local_name == k).map(|a| a.value.clone());
                 match name.local_name.as_str() {
-                    "Song" => { path = at("FilePath"); cur = Some(Song { title: String::new(), artist: String::new(), key: String::new(), bpm: 0.0, length: 0.0, phase: None, rigid: None, grid_raw: None, pois: vec![] }); }
+                    "Song" => { path = at("FilePath"); cur = Some(Song { title: String::new(), artist: String::new(), key: String::new(), genre: String::new(), year: 0, rating: 0, added: 0, bpm: 0.0, length: 0.0, phase: None, rigid: None, grid_raw: None, pois: vec![] }); }
                     "Tags" => if let Some(s) = &mut cur {
                         if let Some(v) = at("Title") { s.title = v; }
                         if let Some(v) = at("Author") { s.artist = v; }
+                        if let Some(v) = at("Genre") { s.genre = v; }
+                        if let Some(v) = at("Year") { s.year = num(&v) as i64; }
+                        if let Some(v) = at("Stars") { s.rating = (num(&v) as i64).clamp(0, 5); }
                         if let Some(v) = at("Key") { s.key = v; }
                         if let Some(v) = at("Bpm") { s.bpm = bpm_of(num(&v)); }
                     },
@@ -86,6 +94,7 @@ fn parse(text: &str) -> (HashMap<String, Song>, Vec<String>) {
                     },
                     "Infos" => if let Some(s) = &mut cur {
                         if let Some(v) = at("SongLength") { s.length = num(&v); }
+                        if let Some(v) = at("FirstSeen") { s.added = num(&v) as i64 / 86400; }
                     },
                     "Poi" => if let Some(s) = &mut cur {
                         s.pois.push(Poi {
@@ -132,7 +141,7 @@ impl Song {
         // The average of a wild grid is nobody's tempo. If tracks are to have one, it is
         // measured like that of a track without any.
         let bpm = if crate::analysis::STEADY.load(std::sync::atomic::Ordering::Relaxed) && crate::analysis::wanted(self.length) && self.grid_raw.is_some() && self.grid().map_or(false, |g| g.line.is_none()) { 0.0 } else { self.bpm };
-        Row { id: path.into(), title, artist: self.artist.clone(), key: self.key.clone(), bpm, length: self.length as i64, path: path.into(), anlz: String::new(), image: String::new() }
+        Row { id: path.into(), title, artist: self.artist.clone(), key: self.key.clone(), bpm, length: self.length as i64, path: path.into(), genre: self.genre.clone(), year: self.year, rating: self.rating, added: self.added, ..Default::default() }
     }
     /// The beatgrid VirtualDJ stored: a full variable grid when it analysed one,
     /// else a steady grid from the BPM anchored at the stored phase. None when the
@@ -200,6 +209,7 @@ fn parse_grid(raw: &str) -> Vec<f64> {
 fn bare_row(path: &str) -> Row { Row { id: path.into(), title: stem(path), path: path.into(), ..Default::default() } }
 
 impl Source for Vdj {
+    fn name(&self) -> &'static str { "VirtualDJ" }
     fn playlists(&self) -> Result<Vec<Playlist>> { Ok(folders(&self.home.join("Folders"), 0)) }
 
     fn tracks(&self, playlist: Option<&str>) -> Result<Vec<Row>> {
@@ -223,9 +233,9 @@ impl Source for Vdj {
     }
 
     fn thumb(&self, row: &Row) -> (crate::thumbs::WaveSrc, Option<PathBuf>) {
-        // VirtualDJ ships no waveform we read, so the browser thumbnail comes from the
-        // audio, like a dropped file. Artwork likewise isn't a file we can point at.
-        (crate::thumbs::WaveSrc::Audio(PathBuf::from(&row.path), row.length), None)
+        // VirtualDJ ships no waveform we read, so waveform and artwork come from the
+        // music file itself, like those of a dropped file.
+        (crate::thumbs::WaveSrc::Audio(PathBuf::from(&row.path), row.length), Some(PathBuf::from(&row.path)))
     }
 }
 

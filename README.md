@@ -7,10 +7,12 @@ New here? The [guide](GUIDE.md) covers setting up, opening and joining a session
 ## What it does
 
 - Two DJs, four shared decks, one shared mixer. Each DJ plays on their own controller and hears the full mix at home. No audio is streamed: both computers play the same files in step.
-- Reads your rekordbox 6 or 7 library: playlists, beat grids, hot cues, memory cues, waveforms and artwork. It never writes to it.
+- Reads your rekordbox 6 or 7 library, or VirtualDJ's: playlists, beat grids, hot cues, memory cues, waveforms and artwork. It never writes to them.
+- Has a library of its own beside it: folders, playlists and smart lists that fill themselves by rules. Works without any other DJ program, too.
+- Keeps the hot cues and memory cues you set, in a file of its own.
 - Measures tempo and beat grid itself for tracks without one, such as files dropped onto a deck or not yet analysed in VirtualDJ.
 - One steady BPM per track, also where VirtualDJ or rekordbox let it wander (can be switched off).
-- The whole interface can be zoomed, and the waveforms and playlists resized.
+- The whole interface can be zoomed, and the waveforms, decks and playlists resized.
 - Beat grids and tempos can be corrected on the deck, also while playing, for both DJs at once.
 - Sync, quantize, Master Tempo, key shift, loops, beat jump, instant doubles, 14 Beat FX and 6 Sound Color FX.
 - Track preview in the headphones, separate headphone cue for each DJ.
@@ -103,7 +105,7 @@ Preferences, View: keys as rekordbox stores them, as Camelot numbers (8A) or as 
 
 ## Loops and memory cues
 
-After IN, the loop grows in the waveform until you press OUT; EXIT calls it off. While a loop runs, IN and OUT halve and double it. ◀ and ▶ call up memory cues: the deck jumps there and waits, as on Pioneer players. While a deck plays they are locked, like with rekordbox's Memory Cue Call Lock (Preferences, Deck). SHIFT + CUE goes back to the start of the track. SAVE stores the cue point or the running loop, DEL removes the one you called up. Changes stay in SpectreDeck until you close it and are never written to rekordbox. Tracks whose file is missing are dimmed and marked with an orange "!". The track list shows hot cues and memory cues on every preview; drag the lines between the headings to change the column widths.
+After IN, the loop grows in the waveform until you press OUT; EXIT calls it off. While a loop runs, IN and OUT halve and double it. ◀ and ▶ call up memory cues: the deck jumps there and waits, as on Pioneer players. While a deck plays they are locked, like with rekordbox's Memory Cue Call Lock (Preferences, Deck). SHIFT + CUE goes back to the start of the track. SAVE stores the cue point or the running loop, DEL removes the one you called up. Changes are kept in SpectreDeck's own file and are never written to rekordbox. Tracks whose file is missing are dimmed and marked with an orange "!". The track list shows hot cues and memory cues on every preview; drag the lines between the headings to change the column widths.
 
 ## Jog wheel displays of the DDJ-FLX10
 
@@ -148,6 +150,10 @@ All traffic is encrypted end to end between the two computers (QUIC with TLS 1.3
 | `src/beats.rs` | Our own tempo and beat grid detection |
 | `src/analysis.rs` | Keeps what it found (`analysis.jsonl`) and what you corrected (`grids.jsonl`) in `%APPDATA%\SpectreDeck` |
 | `src/library.rs`, `src/anlz.rs` | rekordbox database, beat grids, cues. Ported from RekordBoss, read-only |
+| `src/own.rs`, `src/home.rs` | SpectreDeck's own library (`library.json`), and all libraries together as the browser shows them |
+| `src/cues.rs` | Keeps hot cues and memory cues (`cues.jsonl`) |
+| `src/book.rs` | The format of the `.jsonl` files |
+| `src/tags.rs` | Title, artist, key and artwork from the music files themselves |
 | `src/node.rs` | Threads and wiring |
 | `src/thumbs.rs` | Artwork and small waveforms for the track list |
 | `src/files.rs` | Checks in the background whether the tracks' files are there |
@@ -156,7 +162,7 @@ All traffic is encrypted end to end between the two computers (QUIC with TLS 1.3
 | `src/preview.rs` | Track preview in the headphones |
 | `src/rbmidi.rs` | Reads rekordbox's controller lists and the mappings you made there |
 | `src/partner.rs` | What the other DJ is doing, in words |
-| `src/app.rs` | The window |
+| `src/app.rs`, `src/app/` | The window; the browser is in `browser.rs` and `shelf.rs` |
 
 ## Build
 
@@ -176,7 +182,7 @@ rekordbox encrypts its library file. This source does not contain the key, so a 
 - Zoom on the jog displays; their other pages (SHIFT + PAGE) have not been checked.
 - Pad FX, Sampler and Keyboard pads.
 - Gear that mixes in hardware needs its own solution, because the other DJ cannot move your physical EQ.
-- No smart playlists or voice chat.
+- No voice chat.
 - Beat FX on the microphone and sampler, tapping the effect tempo, and effects on single parts of a track.
 
 ## Credits

@@ -8,7 +8,8 @@ use crate::eggs::{self, Egg};
 use crate::files::{Files, Gone};
 use crate::fx;
 use crate::keys::{self, Key as Tone, Style};
-use crate::library::{self, Job, Playlist, Row, Source};
+use crate::home::{tempo, Home};
+use crate::library::{self, Job, Playlist, Row};
 use crate::midi::{self, Bind, Pads};
 use crate::model::{Grid, *};
 use crate::net::{self, Phase};
@@ -21,6 +22,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU32;
 use std::time::{Duration, Instant};
+
+mod browser;
+mod shelf;
+use shelf::{Branch, Drag, Import, Kind, Rename, Rules};
 
 /// The app's name, and the one it had up to 0.8 (its settings are taken over).
 pub const NAME: &str = "SpectreDeck";
@@ -60,8 +65,6 @@ fn pair(mine: [u8; 3], theirs: [u8; 3]) -> [[u8; 3]; 2] {
 
 fn stroke(w: f32, c: Color32) -> Stroke { Stroke::new(w, c) }
 fn bold(size: f32) -> FontId { FontId::new(size, FontFamily::Name("bold".into())) }
-/// A track's tempo in the list. Your own correction counts first.
-fn tempo(r: &Row) -> f64 { crate::analysis::fixed_bpm(&r.path).unwrap_or(r.bpm) }
 fn text(size: f32) -> FontId { FontId::proportional(size) }
 
 /// Skips assignments a newer version no longer knows, instead of losing all settings.
@@ -109,15 +112,20 @@ pub struct Browser { list: Option<String>, track: String, folders: Vec<String>, 
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Settings { pub name: String, /** Your colour in a session. */ pub color: [u8; 3], pub audio: AudioCfg, pub library: String, /** Key of rekordbox's library, for builds without one. */ pub library_key: String, #[serde(deserialize_with = "known")] pub controls: Vec<Bind>, /** Measured wheel steps per turn, per controller. */ #[serde(deserialize_with = "or_default")] pub turns: HashMap<String, f64>, /** Only in files from before 0.8. */ #[serde(skip_serializing)] quant: Option<[bool; DECKS]>, #[serde(skip_serializing)] keylock: Option<[bool; DECKS]>, /** As you left it last time. */ #[serde(deserialize_with = "or_default")] pub booth: Booth, #[serde(deserialize_with = "or_default")] pub pads: Pads, #[serde(deserialize_with = "or_default")] pub browser: Browser, pub zoom: f32, /** Browser columns: preview (0 = automatic), title's share, BPM, key, time. */ #[serde(deserialize_with = "or_default")] pub cols: Cols, /** Ask the router to open a port. */ /** Use the MIDI assignments you changed in rekordbox. */ pub rb_midi: bool, /** Recordings: folder (empty = the usual one), and whether to wait for music. */ pub rec_dir: String, pub rec_wait: bool, /** Seconds of silence that end a recording (0 = never). */ pub rec_stop: u32, pub upnp: bool, /** Listen to an XDJ or CDJ over HID, and the deck it plays. */ pub player_hid: bool, #[serde(deserialize_with = "or_default")] pub player_decks: HashMap<String, usize>, pub jog_waves: bool, /** Draw them the way rekordbox does. */ pub jog_rb: bool, /** Found out by the test: what the display takes for each tempo range. */  /** Hot cues on a paused deck play only while held. */ pub gate: bool, /** Memory cues can't be called while playing. */ pub mem_lock: bool, /** Beats of the 4 BEAT button. */ pub loop_beats: f32, /** How keys are written. */ #[serde(deserialize_with = "or_default")] pub keys: Style, /** Tracks up to this many steps on the wheel from the master are marked; -1 marks none. */ pub key_steps: i32, /** One tempo per track, whatever its library says. */ pub steady: bool, /** Longer tracks (minutes) are not measured; 0 = no limit. */ pub measure_max: u32, /** Size of the whole interface; it never gets larger than the window allows. */ pub ui_zoom: f32, /** Height of the big waveforms, against the usual one. */ pub wave_size: f32, /** Width of the playlists. */ pub tree_width: f32, /** The small waveform stands on its bottom line. */ pub half_wave: bool, pub fx_bar: bool, pub eggs: bool, /** Show the other DJ what you browse and listen to. */ pub share: bool, pub four_decks: bool, pub mixer: bool, pub ring: f64 }
+pub struct Settings { pub name: String, /** Your colour in a session. */ pub color: [u8; 3], pub audio: AudioCfg, pub library: String, /** Key of rekordbox's library, for builds without one. */ pub library_key: String, #[serde(deserialize_with = "known")] pub controls: Vec<Bind>, /** Measured wheel steps per turn, per controller. */ #[serde(deserialize_with = "or_default")] pub turns: HashMap<String, f64>, /** Only in files from before 0.8. */ #[serde(skip_serializing)] quant: Option<[bool; DECKS]>, #[serde(skip_serializing)] keylock: Option<[bool; DECKS]>, /** As you left it last time. */ #[serde(deserialize_with = "or_default")] pub booth: Booth, #[serde(deserialize_with = "or_default")] pub pads: Pads, #[serde(deserialize_with = "or_default")] pub browser: Browser, pub zoom: f32, /** Of the decks and the mixer, in points. */ pub deck_height: f32, /** Browser columns: preview (0 = automatic), title's share, BPM, key, time. */ #[serde(deserialize_with = "or_default")] pub cols: Cols, /** Ask the router to open a port. */ /** Use the MIDI assignments you changed in rekordbox. */ pub rb_midi: bool, /** Recordings: folder (empty = the usual one), and whether to wait for music. */ pub rec_dir: String, pub rec_wait: bool, /** Seconds of silence that end a recording (0 = never). */ pub rec_stop: u32, pub upnp: bool, /** Listen to an XDJ or CDJ over HID, and the deck it plays. */ pub player_hid: bool, #[serde(deserialize_with = "or_default")] pub player_decks: HashMap<String, usize>, pub jog_waves: bool, /** Draw them the way rekordbox does. */ pub jog_rb: bool, /** Found out by the test: what the display takes for each tempo range. */  /** Hot cues on a paused deck play only while held. */ pub gate: bool, /** Memory cues can't be called while playing. */ pub mem_lock: bool, /** Beats of the 4 BEAT button. */ pub loop_beats: f32, /** How keys are written. */ #[serde(deserialize_with = "or_default")] pub keys: Style, /** Tracks up to this many steps on the wheel from the master are marked; -1 marks none. */ pub key_steps: i32, /** One tempo per track, whatever its library says. */ pub steady: bool, /** Longer tracks (minutes) are not measured; 0 = no limit. */ pub measure_max: u32, /** Size of the whole interface; it never gets larger than the window allows. */ pub ui_zoom: f32, /** Height of the big waveforms, against the usual one. */ pub wave_size: f32, /** Width of the playlists. */ pub tree_width: f32, /** The small waveform stands on its bottom line. */ pub half_wave: bool, pub fx_bar: bool, pub eggs: bool, /** Show the other DJ what you browse and listen to. */ pub share: bool, pub four_decks: bool, pub mixer: bool, pub ring: f64 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { name: std::env::var("USERNAME").unwrap_or_else(|_| "DJ".into()), color: PALETTE[0], audio: AudioCfg::default(), turns: HashMap::new(), library: String::new(), library_key: String::new(), controls: vec![], quant: None, keylock: None, booth: Booth::default(), pads: Pads::default(), browser: Browser::default(), zoom: 9.0, cols: Cols::default(), rb_midi: true, rec_dir: String::new(), rec_wait: true, rec_stop: 30, upnp: true, player_hid: false, player_decks: HashMap::new(), jog_waves: true, jog_rb: true,  gate: true, mem_lock: true, loop_beats: 4.0, keys: Style::Library, key_steps: 1, steady: true, measure_max: 30, ui_zoom: 1.0, wave_size: 1.0, tree_width: 240.0, half_wave: true, fx_bar: true, eggs: true, share: true, four_decks: false, mixer: true, ring: 1.0 }
+        Self { name: std::env::var("USERNAME").unwrap_or_else(|_| "DJ".into()), color: PALETTE[0], audio: AudioCfg::default(), turns: HashMap::new(), library: String::new(), library_key: String::new(), controls: vec![], quant: None, keylock: None, booth: Booth::default(), pads: Pads::default(), browser: Browser::default(), zoom: 9.0, deck_height: DECK, cols: Cols::default(), rb_midi: true, rec_dir: String::new(), rec_wait: true, rec_stop: 30, upnp: true, player_hid: false, player_decks: HashMap::new(), jog_waves: true, jog_rb: true,  gate: true, mem_lock: true, loop_beats: 4.0, keys: Style::Library, key_steps: 1, steady: true, measure_max: 30, ui_zoom: 1.0, wave_size: 1.0, tree_width: 240.0, half_wave: true, fx_bar: true, eggs: true, share: true, four_decks: false, mixer: true, ring: 1.0 }
     }
 }
 /// The least room that all controls need, in points.
 const ROOM: [f32; 2] = [1180.0, 720.0];
 const UI_ZOOM: (f32, f32) = (0.7, 3.0);
+/// Height of the decks and the mixer: usual, then lowest and highest.
+const DECK: f32 = 336.0;
+const DECK_HEIGHT: (f32, f32) = (236.0, 520.0);
+/// With four decks there is one more line in each.
+fn low_decks(four: bool) -> f32 { DECK_HEIGHT.0 + if four { 24.0 } else { 0.0 } }
 /// Narrowest and widest the playlists can be.
 const TREE: (f32, f32) = (130.0, 480.0);
 
@@ -130,7 +138,7 @@ impl Settings {
         if let Some(q) = s.quant.take() { s.booth.quant = q; }
         if let Some(k) = s.keylock.take() { s.booth.keylock = k; }
         s.booth = s.booth.sane();
-        for (x, lo, hi) in [(&mut s.ui_zoom, UI_ZOOM.0, UI_ZOOM.1), (&mut s.wave_size, 0.2, 5.0)] { *x = if x.is_finite() { x.clamp(lo, hi) } else { 1.0 }; }
+        for (x, lo, hi) in [(&mut s.ui_zoom, UI_ZOOM.0, UI_ZOOM.1), (&mut s.wave_size, 0.2, 5.0), (&mut s.deck_height, DECK_HEIGHT.0, DECK_HEIGHT.1)] { *x = if x.is_finite() { x.clamp(lo, hi) } else { 1.0 }; }
         s.tree_width = if s.tree_width.is_finite() { s.tree_width.clamp(TREE.0, TREE.1) } else { 240.0 };
         s.zoom = if s.zoom.is_finite() { s.zoom.clamp(1.5, 60.0) } else { 9.0 };
         s
@@ -174,7 +182,7 @@ enum Column { #[default] List, Title, Artist, Bpm, Key, Time }
 
 pub struct App {
     node: Node, set: Settings, args: Args, files: Files,
-    lib: Option<Box<dyn Source>>, marks: HashMap<String, Vec<library::Mark>>, lib_error: String, tree: Vec<Playlist>, open_list: Option<String>, rows: Vec<Row>, search: String, shown: Vec<usize>, sel: usize, scroll_to: bool,
+    home: Home, /** Selected besides the one under the cursor, as places in `rows`. */ picked: HashSet<usize>, /** Where a range begins. */ anchor: usize, rename: Option<Rename>, rules: Option<Rules>, /** The notice is about something that can be taken back. */ undoable: bool, import: Option<Import>, /** The tree and the list as drawn last, to drop things on. */ tree_at: Vec<(Rect, usize)>, rows_at: Vec<(Rect, usize)>, lib_at: Rect, lib_error: String, tree: Vec<Playlist>, open_list: Option<String>, rows: Vec<Row>, search: String, shown: Vec<usize>, sel: usize, scroll_to: bool,
     /// Browser cursor: in the tree (as with Back) or in the track list.
     in_tree: bool, open_folders: HashSet<String>, tree_sel: usize, tree_scroll: bool,
     sort: (Column, bool), wide: bool, thumbs: Thumbs,
@@ -185,7 +193,7 @@ pub struct App {
     defaults_in: bool, began: Instant, /** When something to remember last changed. */ unsaved: Option<Instant>,
     /// A surprise playing on a deck, and its pictures.
     egg: [Option<(Egg, Instant)>; DECKS], film: Vec<(Egg, Vec<TextureHandle>)>,
-    code: String, joining: bool, notice: Option<(String, Instant)>, /** The recording the notice is about. */ saved: Option<PathBuf>, /** There was no sound a moment ago. */ mute: bool, /** The last press of a LOAD button. */ pressed_load: Option<(usize, Instant)>, show_settings: bool, devices: Vec<(String, String)>, /** The track being dragged out of the list, and where it can go. */ drag: Option<Row>, drops: Vec<(Rect, usize)>, /** Asked to end the recording. */ stopping: bool, /** Asked to close while something plays. */ closing: bool, sure: bool, /** The deck whose waveform the mouse holds. */ grab: Option<usize>, learn: usize, tab: usize, /** Scroll position and height of the tree and the track list. */ scrolled: [(f32, f32); 2], copied: Option<Instant>, zoom: f32,
+    code: String, joining: bool, notice: Option<(String, Instant)>, /** The recording the notice is about. */ saved: Option<PathBuf>, /** There was no sound a moment ago. */ mute: bool, /** The last press of a LOAD button. */ pressed_load: Option<(usize, Instant)>, show_settings: bool, devices: Vec<(String, String)>, /** The track being dragged out of the list, and where it can go. */ drag: Option<Drag>, drops: Vec<(Rect, usize)>, /** Asked to end the recording. */ stopping: bool, /** Asked to close while something plays. */ closing: bool, sure: bool, /** The deck whose waveform the mouse holds. */ grab: Option<usize>, learn: usize, tab: usize, /** Scroll position and height of the tree and the track list. */ scrolled: [(f32, f32); 2], copied: Option<Instant>, zoom: f32,
     /// Which deck the left and right panel show, as with the controller's deck buttons.
     shown_decks: [usize; 2],
     /// What the other DJ was last told you are looking at.
@@ -226,13 +234,12 @@ fn learnable() -> Vec<(String, Action)> {
 }
 
 /// One visible line of the playlist tree.
-struct Branch { depth: usize, id: Option<String>, name: String, folder: bool, smart: bool, open: bool }
-
 impl App {
     pub fn new(cc: &eframe::CreationContext, args: Args) -> Self {
         style(&cc.egui_ctx);
         let mut set = Settings::load();
-        if let Some(p) = settings_path() { if let Some(f) = p.parent() { crate::analysis::open(f); } }
+        let mut home = Home::default();
+        if let Some(p) = settings_path() { if let Some(f) = p.parent() { crate::analysis::open(f); home.own = crate::own::Own::open(f); } }
         if let Some(n) = &args.name { set.name = n.clone(); }
         let node = Node::start(set.audio.clone(), set.controls.clone(), set.turns.clone(), set.rb_midi, true);
         *node.name.lock() = set.name.clone();
@@ -252,7 +259,7 @@ impl App {
         node.screens.want.store(set.jog_waves, std::sync::atomic::Ordering::Relaxed);
         node.screens.rekordbox.store(set.jog_rb, std::sync::atomic::Ordering::Relaxed);
         let mut a = Self {
-            node, set, files: Files::start(), lib: None, marks: HashMap::new(), lib_error: String::new(), tree: vec![], open_list: None, rows: vec![], search: String::new(), shown: vec![], sel: 0, scroll_to: false,
+            node, set, files: Files::start(), home, picked: HashSet::new(), anchor: 0, rename: None, rules: None, undoable: false, import: None, tree_at: vec![], rows_at: vec![], lib_at: Rect::NOTHING, lib_error: String::new(), tree: vec![], open_list: None, rows: vec![], search: String::new(), shown: vec![], sel: 0, scroll_to: false,
             in_tree: false, open_folders: HashSet::new(), tree_sel: 0, tree_scroll: false, sort: (Column::List, true), wide: false, thumbs: Thumbs::new(&cc.egui_ctx),
             row_of: HashMap::new(), loading_row: Default::default(), overview: Default::default(), grid_tab: [false; DECKS], zoomed: 1.0, zooming: None, aim: [None; DECKS], tap: Default::default(), kept: Instant::now(), defaults_in: false, began: Instant::now(), unsaved: None, mute: false, pressed_load: None, egg: [None; DECKS], film: vec![],
             code: String::new(), joining: false, notice: None, saved: None, show_settings: args.settings, devices: audio::devices(), drag: None, drops: vec![], stopping: false, closing: false, sure: false, grab: None, learn: 0, tab: 0, scrolled: [(0.0, 300.0); 2], copied: None, zoom: 0.0, shown_decks: [0, 1], told: None, had_cue: [false; DECKS + 1], gaps: (0, Instant::now()), warned: None, example: args.example.then(Instant::now), args,
@@ -274,26 +281,6 @@ impl App {
         a
     }
 
-    fn open_library(&mut self) {
-        let p = self.args.db.clone().unwrap_or_else(|| if self.set.library.trim().is_empty() { library::default_db() } else { PathBuf::from(self.set.library.trim()) });
-        self.lib = None; self.tree.clear(); self.rows.clear(); self.shown.clear(); self.lib_error.clear();
-        match library::open(&p, &self.set.library_key).and_then(|l| Ok((l.playlists()?, l))) {
-            Ok((t, l)) => { self.tree = t; self.marks = l.all_cues().unwrap_or_default(); *self.node.own.lock() = l.tracks(None).unwrap_or_default().iter().map(|r| net::Own::new(&r.title, &r.artist, r.bpm, &r.path)).collect(); self.lib = Some(l); self.show_list(None); }
-            Err(e) => self.lib_error = format!("{e:#}"),
-        }
-    }
-    /// Opens the browser where it was last time.
-    fn resume(&mut self) {
-        fn has(l: &[Playlist], id: &str) -> bool { l.iter().any(|p| p.id == id && !p.folder && !p.smart || has(&p.children, id)) }
-        let b = self.set.browser.clone();
-        self.open_folders = b.folders.into_iter().collect();
-        if b.list.as_ref().map_or(false, |l| has(&self.tree, l)) { self.show_list(b.list); } else if b.list.is_some() { return; }
-        self.sort = (b.sort, !b.down);
-        self.filter();
-        if let Some(i) = self.shown.iter().position(|i| self.rows[*i].id == b.track) { self.sel = i; }
-        self.tree_sel = self.branches().iter().position(|x| !x.folder && x.id == self.open_list).unwrap_or(0);
-        self.tree_scroll = true;
-    }
     /// Remembers what you changed. Writes a second after the last change, so a
     /// turning knob does not keep the disk busy.
     fn remember(&mut self, v: &View) {
@@ -302,7 +289,7 @@ impl App {
         // In a session the booth may be the other DJ's work.
         let booth = if self.defaults_in && !v.connected { booth } else { self.set.booth.clone() };
         let pads = self.node.midi.lock().pads();
-        let browser = if self.lib.is_none() { self.set.browser.clone() } else {
+        let browser = if self.home.is_empty() { self.set.browser.clone() } else {
             let mut folders: Vec<String> = self.open_folders.iter().cloned().collect();
             folders.sort();
             Browser { list: self.open_list.clone(), track: self.shown.get(self.sel).map_or(String::new(), |i| self.rows[*i].id.clone()), folders, sort: self.sort.0, down: !self.sort.1, wide: self.wide }
@@ -312,31 +299,7 @@ impl App {
             self.unsaved = Some(Instant::now());
         }
         if self.unsaved.map_or(false, |t| t.elapsed() > Duration::from_secs(1)) { self.unsaved = None; self.set.save(); }
-        if self.kept.elapsed() > Duration::from_secs(1) { self.kept = Instant::now(); crate::analysis::save(); }
-    }
-    fn show_list(&mut self, id: Option<String>) {
-        if let Some(l) = &self.lib {
-            match l.tracks(id.as_deref()) { Ok(r) => { self.rows = r; self.own_tempos(); } Err(e) => self.say(format!("{e:#}")) }
-        }
-        self.files.check(self.rows.iter().map(|r| r.path.clone()).collect());
-        self.open_list = id; self.sel = 0; self.scroll_to = true; self.sort = (Column::List, true);
-        self.filter();
-    }
-    fn filter(&mut self) {
-        let q = self.search.to_lowercase();
-        let r = &self.rows;
-        self.shown = (0..r.len()).filter(|i| q.split_whitespace().all(|w| r[*i].title.to_lowercase().contains(w) || r[*i].artist.to_lowercase().contains(w))).collect();
-        let (c, up) = self.sort;
-        match c {
-            Column::List => {}
-            Column::Title => self.shown.sort_by_cached_key(|i| r[*i].title.to_lowercase()),
-            Column::Artist => self.shown.sort_by_cached_key(|i| r[*i].artist.to_lowercase()),
-            Column::Bpm => self.shown.sort_by_cached_key(|i| (tempo(&r[*i]) * 1000.0) as i64),
-            Column::Time => self.shown.sort_by_key(|i| r[*i].length),
-            Column::Key => self.shown.sort_by_cached_key(|i| { let k = &r[*i].key; (Tone::read(k, 0).map_or((99, false), |x| (x.n, x.minor)), k.clone()) }),
-        }
-        if !up { self.shown.reverse(); }
-        self.sel = self.sel.min(self.shown.len().saturating_sub(1));
+        if self.kept.elapsed() > Duration::from_secs(1) { self.kept = Instant::now(); crate::analysis::save(); self.home.own.save(); }
     }
     fn surprise(&mut self, ctx: &Context, d: usize, e: Egg) {
         if !self.set.eggs { return; }
@@ -347,15 +310,15 @@ impl App {
         self.egg[d] = Some((e, Instant::now()));
         self.node.screens.eggs.lock().push((d, e));
     }
-    fn say(&mut self, s: String) { self.notice = Some((s, Instant::now())); self.saved = None; }
+    fn say(&mut self, s: String) { self.notice = Some((s, Instant::now())); self.saved = None; self.undoable = false; }
     fn act(&self, a: Action) { let _ = self.node.input.send(Input::Act(a, 1.0)); }
     fn send(&self, a: Action, v: f64) { let _ = self.node.input.send(Input::Act(a, v)); }
     fn load(&mut self, d: usize) {
         let Some(r) = self.shown.get(self.sel).map(|i| self.rows[*i].clone()) else { return };
         let v = self.node.view.lock().decks[d];
         if v.playing { return self.say(format!("Deck {} is playing. Stop it before loading another track.", d + 1)); }
-        match self.lib.as_ref().map(|l| l.prepare(&r)) {
-            Some(Ok(j)) => { self.node.preview.stop(); self.thumb(&r); self.loading_row[d] = Some((v.track, r.id.clone())); let _ = self.node.cmd.send(Cmd::Load(d, j));
+        match self.home.prepare(&r) {
+            Ok(j) => { self.node.preview.stop(); self.thumb(&r); self.loading_row[d] = Some((v.track, r.id.clone())); let _ = self.node.cmd.send(Cmd::Load(d, j));
                 // Never load out of sight: PLAY on the controller would start another deck.
                 // A single player has its deck to itself and covers no other.
                 if !self.shown_decks.contains(&d) && !self.node.midi.lock().decks.values().any(|x| *x == d) {
@@ -363,8 +326,7 @@ impl App {
                     if !self.node.midi.lock().names.is_empty() { self.say(format!("Loading on deck {}. Your controller is on deck {}: press its DECK button to play this one.", d + 1, (d ^ 2) + 1)); }
                 }
             }
-            Some(Err(e)) => self.say(format!("{e:#}")),
-            None => {}
+            Err(e) => self.say(format!("{e:#}")),
         }
     }
     /// Instant doubles, as with Pioneer: LOAD pressed twice.
@@ -390,29 +352,6 @@ impl App {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             if !resp.dragged() { let _ = self.node.input.send(Input::Act(Action::JogTouch(d), 0.0)); self.grab = None; }
         }
-    }
-    /// A track dragged out of the list: shows where it would go, and loads it there.
-    fn drop_track(&mut self, ctx: &Context, v: &View) {
-        let Some(row) = self.drag.clone() else { return };
-        let (at, down, esc) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.key_pressed(Key::Escape)));
-        let to = at.and_then(|p| self.drops.iter().copied().find(|(r, _)| r.contains(p)));
-        if esc { self.drag = None; return; }
-        if !down { self.drag = None; if let Some((_, d)) = to { self.load(d); } return; }
-        let Some(p) = at else { return };
-        let g = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("drag")));
-        let mut words = short_text(&row.title, 42);
-        let mut c = INK;
-        if let Some((_, d)) = to {
-            let busy = v.decks[d].playing;
-            c = if busy { Color32::from_rgb(0xFF, 0x4B, 0x40) } else { PLAY };
-            for (r, _) in self.drops.iter().filter(|x| x.1 == d) { g.rect(r.shrink(1.5), 0.0, c.gamma_multiply(0.14), stroke(3.0, c), StrokeKind::Inside); }
-            words = if busy { format!("Deck {} is playing", d + 1) } else { format!("Load on deck {}: {words}", d + 1) };
-        }
-        let t = g.layout_no_wrap(words, bold(15.0), Color32::BLACK);
-        let b = Rect::from_min_size(p + vec2(14.0, 10.0), t.size() + vec2(16.0, 8.0));
-        g.rect_filled(b, 4.0, c);
-        g.galley(b.min + vec2(8.0, 4.0), t, Color32::BLACK);
-        ctx.set_cursor_icon(CursorIcon::Grabbing);
     }
     /// Where recordings go.
     fn rec_dir(&self) -> PathBuf { if self.set.rec_dir.trim().is_empty() { crate::record::folder() } else { PathBuf::from(self.set.rec_dir.trim()) } }
@@ -514,9 +453,7 @@ impl App {
             _ => self.preview(&r, 0.0),
         }
     }
-    /// Tempos we measured, for tracks whose library has none.
-    fn own_tempos(&mut self) { for r in self.rows.iter_mut().filter(|r| r.bpm <= 0.0 && crate::analysis::wanted(r.length as f64)) { if let Some(b) = crate::analysis::bpm(&r.path) { r.bpm = b; } } }
-    fn thumb(&mut self, r: &Row) { let l = &self.lib; self.thumbs.get(&r.id, || match l { Some(l) => l.thumb(r), None => (crate::thumbs::WaveSrc::None, None) }); }
+    fn thumb(&mut self, r: &Row) { let h = &self.home; self.thumbs.get(&r.id, || h.thumb(r)); }
     /// Everything that helps to find a sound problem from afar. No names, codes or titles.
     fn report(&self, v: &View) -> String {
         use std::sync::atomic::Ordering::Relaxed;
@@ -588,37 +525,6 @@ impl App {
     fn who(&self, v: &View, peer: u8) -> Color32 { if !v.connected { INK } else if peer == v.me || peer == 0 { me() } else { them() } }
 
     // --- browser cursor, moved by the controller, the keyboard or the mouse
-    fn branches(&self) -> Vec<Branch> {
-        fn add(v: &mut Vec<Branch>, l: &[Playlist], depth: usize, open: &HashSet<String>) {
-            for p in l {
-                let o = open.contains(&p.id);
-                v.push(Branch { depth, id: Some(p.id.clone()), name: p.name.clone(), folder: p.folder, smart: p.smart, open: o });
-                if p.folder && o { add(v, &p.children, depth + 1, open); }
-            }
-        }
-        let mut v = vec![Branch { depth: 0, id: None, name: "Collection".into(), folder: false, smart: false, open: false }];
-        add(&mut v, &self.tree, 0, &self.open_folders);
-        v
-    }
-    fn browse(&mut self, n: i32) {
-        let (i, len) = if self.in_tree { (self.tree_sel, self.branches().len()) } else { (self.sel, self.shown.len()) };
-        let i = (i as i64 + n as i64).clamp(0, len.saturating_sub(1) as i64) as usize;
-        if self.in_tree { self.tree_sel = i; self.tree_scroll = true; } else { self.sel = i; self.scroll_to = true; }
-    }
-    fn enter(&mut self) {
-        if !self.in_tree { return; }
-        let v = self.branches();
-        let Some(b) = v.get(self.tree_sel) else { return };
-        match (&b.id, b.folder, b.smart) {
-            (Some(id), true, _) => if !self.open_folders.remove(id) { self.open_folders.insert(id.clone()); },
-            (_, _, true) => self.say("Smart playlists aren't supported yet.".into()),
-            (id, _, _) => { self.show_list(id.clone()); self.in_tree = false; }
-        }
-    }
-    fn back(&mut self) {
-        self.in_tree = !self.in_tree;
-        if self.in_tree { self.tree_scroll = true; } else { self.scroll_to = true; }
-    }
 }
 
 fn style(ctx: &Context) {
@@ -985,7 +891,7 @@ fn big_wave(ui: &mut Ui, r: Rect, v: &View, d: usize, now: f64, span: f64) {
 }
 
 impl eframe::App for App {
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.set.save(); crate::analysis::save(); self.node.close(); crate::log::note("Closed"); crate::log::flush(); }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.set.save(); crate::analysis::save(); self.home.own.save(); self.node.close(); crate::log::note("Closed"); crate::log::flush(); }
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.fit_zoom(ctx);
         while let Ok(e) = self.node.ui.try_recv() {
@@ -1007,7 +913,7 @@ impl eframe::App for App {
                 UiEvent::Egg(d, e) => self.surprise(ctx, d, e),
             }
         }
-        if self.thumbs.poll(ctx) { self.own_tempos(); }
+        self.thumbs.poll(ctx);
         let mut v = self.node.view.lock().clone();
         if let Some(e) = self.example.map(|t| t.elapsed().as_secs_f64()) {
             if v.connected || e > partner::EXAMPLE { self.example = None; } else { v.seen = partner::example(e, self.node.clock.session()); }
@@ -1029,12 +935,10 @@ impl eframe::App for App {
                 self.shown_decks = [0, 1];
             }
         }
-        for f in ctx.input(|i| i.raw.dropped_files.clone()) {
-            let Some(p) = f.path else { continue };
-            let d = self.shown_decks[(ctx.pointer_latest_pos().map_or(0.0, |p| p.x) > ctx.content_rect().center().x) as usize];
-            if v.decks[d].playing { self.say(format!("Deck {} is playing. Stop it before loading another track.", d + 1)); } else { let _ = self.node.cmd.send(Cmd::Load(d, Job::for_file(&p))); }
-        }
+        self.dropped(ctx, &v);
+        self.take_import();
         if ctx.memory(|m| m.focused().is_none()) {
+            self.list_keys(ctx);
             let k = ctx.input(|i| i.key_pressed(Key::ArrowDown) as i32 - i.key_pressed(Key::ArrowUp) as i32);
             if k != 0 { self.browse(k); }
             // As in rekordbox: SHIFT and an arrow load the left or the right deck.
@@ -1057,6 +961,7 @@ impl eframe::App for App {
                 ui.horizontal(|ui| {
                     ui.label(s);
                     if let Some(p) = &saved { if ui.button("Open folder").clicked() { show_file(p); } }
+                    if self.undoable && ui.button("Undo").on_hover_text("Ctrl Z").clicked() { self.undo(); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { self.notice = None; });
                 });
             });
@@ -1066,7 +971,7 @@ impl eframe::App for App {
             let four = self.set.four_decks;
             let rows = if four { DECKS } else { 2 };
             // VIEW shrinks the decks to give the browser room.
-            let dh = if self.wide { 124.0 } else { 336.0 };
+            let dh = if self.wide { 124.0 } else { self.set.deck_height.min(full.height() - 33.0 - 130.0 - rows as f32 * 27.0).max(low_decks(four)).round() };
             let fx = if self.set.fx_bar && !self.wide { 33.0 } else { 0.0 };
             let usual = (full.height() * if four { 0.082 } else { 0.125 }).clamp(50.0, if four { 92.0 } else { 140.0 });
             // Some rows of the browser always stay.
@@ -1120,6 +1025,19 @@ impl eframe::App for App {
             self.deck(ui, right, &v, &st, self.shown_decks[1], now);
             let lib = Rect::from_min_max(pos2(full.left(), y + dh + 1.0), full.max);
             ui.scope_builder(UiBuilder::new().max_rect(lib), |ui| self.library(ui, &v));
+            // The lower edge of the decks works like that of the waveforms. Pushed up
+            // far enough only the titles are left, as with VIEW.
+            let edge = ui.interact(Rect::from_min_max(pos2(full.left(), y + dh - 3.0), pos2(full.right(), y + dh + 4.0)), ui.id().with("deck height"), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
+            if edge.hovered() || edge.dragged() { ui.painter().line_segment([pos2(full.left(), y + dh), pos2(full.right(), y + dh)], stroke(2.0, INK)); }
+            if let (true, Some(p)) = (edge.dragged(), edge.interact_pointer_pos()) {
+                // Without the bar of effects everything sits higher.
+                let h = p.y - y - if self.wide && self.set.fx_bar { 33.0 } else { 0.0 };
+                self.wide = h < (124.0 + low_decks(four)) / 2.0;
+                if !self.wide { self.set.deck_height = h.clamp(low_decks(four), DECK_HEIGHT.1.min(full.bottom() - y - 130.0).max(low_decks(four))); }
+            }
+            if edge.double_clicked() { self.set.deck_height = DECK; self.wide = false; }
+            if edge.drag_stopped() || edge.double_clicked() { self.set.save(); }
+            edge.on_hover_text("Drag to change the height of the decks and the mixer, double-click to reset");
         });
         self.drop_track(ctx, &v);
         self.ask_to_close(ctx, &v);
@@ -1127,6 +1045,7 @@ impl eframe::App for App {
         let sample = Miss { what: Action::Mix(crate::model::mix_id(1, Param::Low)), own: 0.68, goal: 0.31, t: now, caught: false };
         if let Some(m) = v.miss.as_ref().or(self.example.map(|_| &sample)) { let w = ctx.content_rect(); catch_sign(ctx, m, now - m.t, pos2(w.center().x, w.top() + w.height() * 0.40)); }
         self.settings(ctx);
+        self.edit_rules(ctx);
         ctx.request_repaint();
     }
 }
@@ -1269,7 +1188,7 @@ impl App {
             cell(ui, tx, r.top() + 31.0, end - tx, track.map_or("", |t| &t.meta.artist), text(14.0), MUTED);
 
             // Whole track: click or drag to jump.
-            let o = Rect::from_min_size(pos2(r.left(), r.top() + hh + 5.0), vec2(r.width(), 46.0));
+            let o = Rect::from_min_size(pos2(r.left(), r.top() + hh + 5.0), vec2(r.width(), if self.wide { 46.0 } else { (46.0 + (whole.height() - DECK) * 0.17).clamp(32.0, 62.0) }));
             ui.painter().rect_filled(o, 0.0, WELL);
             let ty = o.bottom() + 9.0;
             if let Some(t) = track {
@@ -1353,7 +1272,7 @@ impl App {
             // Lower part: Cue and Play, jog display, pads, sync, tempo.
             let area = Rect::from_min_max(pos2(r.left(), ty + 12.0), r.max);
             let h = area.height();
-            let rad = ((h - 8.0) / 4.0).min(35.0);
+            let rad = ((h - 8.0) / 4.0).min(35.0 + ((whole.height() - DECK) * 0.07).clamp(0.0, 11.0));
             let cx = area.left() + rad;
             let blink = (now * 2.0).rem_euclid(1.0) < 0.5;
             let at_cue = (pos - s.cue).abs() < 0.002;
@@ -1369,7 +1288,7 @@ impl App {
             if on && pressed(ui, &c) { self.act(Action::Play(d)); }
             let mut x = cx + rad + 12.0;
             if area.width() >= 520.0 {
-                let q = (h / 2.0).min(74.0);
+                let q = (h / 2.0).min(74.0 + ((whole.height() - DECK) * 0.4).min((area.width() - 520.0) * 0.4).clamp(0.0, 46.0));
                 self.jog(ui, pos2(x + q, area.center().y), q, v, d, pos, leader);
                 if let Some(l) = &did { hand(ui.painter(), pos2(x + q, area.center().y), q, l, now, them()); }
                 x += q * 2.0 + 12.0;
@@ -1409,8 +1328,8 @@ impl App {
             let w = sx - 10.0 - x;
             let gap = 4.0;
             let pw = (w - 3.0 * gap) / 4.0;
-            let lh = 25.0;
-            let th = 19.0;
+            let lh = (h * 0.13).clamp(18.0, 32.0).min(if h < 190.0 { 25.0 } else { 32.0 });
+            let th = if h < 160.0 { 17.0 } else { 19.0 };
             let ph = (h - 2.0 * lh - th - 4.0 * gap) / 2.0;
             let (mode, page) = self.node.midi.lock().pad_mode(d);
             let pages = crate::midi::pad_pages(mode).0 as usize;
@@ -1655,6 +1574,10 @@ impl App {
         ui.push_id("mixer", |ui| {
             ui.painter().rect_filled(r, 0.0, PANEL);
             let four = self.set.four_decks;
+            // Everything keeps its place in proportion to the height.
+            let k = r.height() / DECK;
+            let y = |at: f32| r.top() + at * k;
+            let (kr, kh) = (14.0 * k.clamp(0.72, 1.2), k.clamp(0.8, 1.0));
             let now = self.node.clock.session();
             // The colour knobs carry the name of what they do, and are dimmed when that is nothing.
             let color = ["SPACE", "D.ECHO", "CRUSH", "PITCH", "NOISE", "FILTER"].get(pick(v.mix[CFX].v, 8.0)).copied();
@@ -1667,301 +1590,48 @@ impl App {
                 let kx = edge + sx * 26.0;
                 for (i, (p, name)) in [(Param::Gain, "TRIM"), (Param::High, "HI"), (Param::Mid, "MID"), (Param::Low, "LOW"), (Param::Filter, color)].into_iter().enumerate() {
                     let id = mix_id(d, p);
-                    moving(ui, Rect::from_center_size(pos2(kx, r.top() + 24.0 + i as f32 * 57.0), Vec2::splat(34.0)), now - v.seen.moved[id], &value(id, v.seen.value(id).unwrap_or(v.mix[id].v)));
-                    if let Some(x) = knob(ui, pos2(kx, r.top() + 24.0 + i as f32 * 57.0), 14.0, v.mix[id].v, true, self.who(v, v.mix[id].peer), name, v.ghost[id]) { self.send(Action::Mix(id), x as f64); }
+                    moving(ui, Rect::from_center_size(pos2(kx, y(24.0 + i as f32 * 57.0)), Vec2::splat(34.0)), now - v.seen.moved[id], &value(id, v.seen.value(id).unwrap_or(v.mix[id].v)));
+                    if let Some(x) = knob(ui, pos2(kx, y(24.0 + i as f32 * 57.0)), kr, v.mix[id].v, true, self.who(v, v.mix[id].peer), name, v.ghost[id]) { self.send(Action::Mix(id), x as f64); }
                 }
-                if !color_on { ui.painter().rect_filled(Rect::from_center_size(pos2(kx, r.top() + 24.0 + 4.0 * 57.0 - 2.0), vec2(44.0, 36.0)), 0.0, Color32::from_rgba_unmultiplied(0x1C, 0x1C, 0x1C, 190)); }
+                if !color_on { ui.painter().rect_filled(Rect::from_center_size(pos2(kx, y(24.0 + 4.0 * 57.0) - 2.0), vec2(44.0, 36.0 * k)), 0.0, Color32::from_rgba_unmultiplied(0x1C, 0x1C, 0x1C, 190)); }
                 let fx = edge + sx * if four { 66.0 } else { 74.0 };
-                label(ui, pos2(fx, r.top() + 13.0), Align2::CENTER_CENTER, d + 1, bold(16.0), if v.decks[d].playing { INK } else { MUTED });
-                let p = key(ui, Rect::from_center_size(pos2(fx, r.top() + 37.0), vec2(42.0, 22.0)), "CUE", 13.0, v.local.pfl[d].then_some(CUE), true).on_hover_text("Hear this deck in your headphones. Only you hear it.");
+                label(ui, pos2(fx, y(13.0)), Align2::CENTER_CENTER, d + 1, bold(16.0), if v.decks[d].playing { INK } else { MUTED });
+                let p = key(ui, Rect::from_center_size(pos2(fx, y(37.0)), vec2(42.0, 22.0 * kh)), "CUE", 13.0, v.local.pfl[d].then_some(CUE), true).on_hover_text("Hear this deck in your headphones. Only you hear it.");
                 if pressed(ui, &p) { self.act(Action::Pfl(d)); }
                 if v.seen.look.pfl[d] {
-                    let m = Rect::from_center_size(pos2(fx - sx * 25.0, r.top() + 37.0), vec2(4.0, 22.0));
+                    let m = Rect::from_center_size(pos2(fx - sx * 25.0, y(37.0)), vec2(4.0, 22.0 * kh));
                     ui.painter().rect_filled(m, 1.0, them());
                     ui.interact(m.expand(3.0), ui.id().with(("theirs", d)), Sense::hover()).on_hover_text("The other DJ has this deck in their headphones.");
                 }
                 // Level in segments, like the meters on the unit.
                 let lv = f32::from_bits(self.node.meters.level[d].load(std::sync::atomic::Ordering::Relaxed)).min(1.0).sqrt();
-                let m = Rect::from_center_size(pos2(fx + sx * 21.0, r.top() + 137.0), vec2(6.0, 156.0));
+                let m = Rect::from_center_size(pos2(fx + sx * 21.0, y(137.0)), vec2(6.0, 156.0 * k));
                 for i in 0..24 {
-                    let y = m.bottom() - (i as f32 + 1.0) * 6.5;
+                    let top = m.bottom() - (i as f32 + 1.0) * 6.5 * k;
                     let c = if i >= 22 { Color32::from_rgb(0xFF, 0x3B, 0x30) } else if i >= 18 { CUE } else { PLAY };
-                    ui.painter().rect_filled(Rect::from_min_size(pos2(m.left(), y), vec2(6.0, 5.0)), 0.0, if lv * 24.0 > i as f32 + 0.5 { c } else { Color32::from_rgb(0x10, 0x10, 0x10) });
+                    ui.painter().rect_filled(Rect::from_min_size(pos2(m.left(), top), vec2(6.0, 6.5 * k - 1.5)), 0.0, if lv * 24.0 > i as f32 + 0.5 { c } else { Color32::from_rgb(0x10, 0x10, 0x10) });
                 }
                 let id = mix_id(d, Param::Fader);
-                let f = Rect::from_center_size(pos2(fx - sx * 2.0, r.top() + 137.0), vec2(30.0, 168.0));
+                let f = Rect::from_center_size(pos2(fx - sx * 2.0, y(137.0)), vec2(30.0, 168.0 * k));
                 moving(ui, f, now - v.seen.moved[id], &value(id, v.seen.value(id).unwrap_or(v.mix[id].v)));
                 if let Some(x) = fader(ui, f, v.mix[id].v, true, self.who(v, v.mix[id].peer), ["f1", "f2", "f3", "f4"][d], 1.0, v.ghost[id]) { self.send(Action::Mix(id), x as f64); }
                 let a = v.mix[ASSIGN + d];
                 let (name, next) = if a.v < 0.25 { ("A", 0.5) } else if a.v > 0.75 { ("B", 0.0) } else { ("THRU", 1.0) };
-                let p = key(ui, Rect::from_center_size(pos2(fx, r.top() + 237.0), vec2(42.0, 20.0)), name, 12.5, None, true).on_hover_text("Crossfader side. Click to change.");
+                let p = key(ui, Rect::from_center_size(pos2(fx, y(237.0)), vec2(42.0, 20.0 * kh)), name, 12.5, None, true).on_hover_text("Crossfader side. Click to change.");
                 if pressed(ui, &p) { self.act(Action::Assign(d, next)); }
             }
             let cx = r.center().x;
-            if let Some(x) = knob(ui, pos2(cx, r.top() + 24.0), 14.0, v.local.master, false, INK, "MASTER", None) { self.send(Action::Master, x as f64); }
-            let p = key(ui, Rect::from_center_size(pos2(cx, r.top() + 69.0), vec2(42.0, 20.0)), "CUE", 12.5, v.local.master_cue.then_some(CUE), true).on_hover_text("MASTER CUE: hear the master in your headphones. CUE MIX blends it with the decks you listen to.");
+            if let Some(x) = knob(ui, pos2(cx, y(24.0)), kr, v.local.master, false, INK, "MASTER", None) { self.send(Action::Master, x as f64); }
+            let p = key(ui, Rect::from_center_size(pos2(cx, y(69.0)), vec2(42.0, 20.0 * kh)), "CUE", 12.5, v.local.master_cue.then_some(CUE), true).on_hover_text("MASTER CUE: hear the master in your headphones. CUE MIX blends it with the decks you listen to.");
             if pressed(ui, &p) { self.act(Action::MasterCue); }
-            if let Some(x) = knob(ui, pos2(cx, r.top() + 104.0), 14.0, v.local.cue_mix, false, INK, "CUE MIX", None) { self.send(Action::CueMix, x as f64); }
-            if let Some(x) = knob(ui, pos2(cx, r.top() + 157.0), 14.0, v.local.phones, false, INK, "PHONES", None) { self.send(Action::Phones, x as f64); }
-            let x = Rect::from_center_size(pos2(cx, r.bottom() - 27.0), vec2(if four { 150.0 } else { 132.0 }, 28.0));
+            if let Some(x) = knob(ui, pos2(cx, y(104.0)), kr, v.local.cue_mix, false, INK, "CUE MIX", None) { self.send(Action::CueMix, x as f64); }
+            if let Some(x) = knob(ui, pos2(cx, y(157.0)), kr, v.local.phones, false, INK, "PHONES", None) { self.send(Action::Phones, x as f64); }
+            let x = Rect::from_center_size(pos2(cx, y(309.0)), vec2(if four { 150.0 } else { 132.0 }, 28.0));
             moving(ui, x, now - v.seen.moved[XFADER], &value(XFADER, v.seen.value(XFADER).unwrap_or(v.mix[XFADER].v)));
             if let Some(n) = fader(ui, x, v.mix[XFADER].v, false, self.who(v, v.mix[XFADER].peer), "x", 0.5, v.ghost[XFADER]) { self.send(Action::Mix(XFADER), n as f64); }
         });
     }
 
-    fn library(&mut self, ui: &mut Ui, v: &View) {
-        let full = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(full, 0.0, PANEL);
-        if self.lib.is_none() {
-            ui.scope_builder(UiBuilder::new().max_rect(full.shrink(18.0)), |ui| {
-                ui.label(RichText::new("Set up your music library").font(bold(19.0)));
-                ui.label(RichText::new(&self.lib_error).color(MUTED));
-                ui.add_space(4.0);
-                ui.label("A one-time step. SpectreDeck reads your tracks, cues and playlists from rekordbox or VirtualDJ — only reading, never changing them. rekordbox is found automatically; for VirtualDJ, paste the path to its database.xml (one per drive, e.g. E:\\VirtualDJ\\database.xml). Or just drop music files onto a deck to start without a library.");
-                ui.horizontal(|ui| {
-                    ui.add(TextEdit::singleline(&mut self.set.library).hint_text(library::default_db().display().to_string()).desired_width(430.0));
-                    if library::needs_key() { ui.add(TextEdit::singleline(&mut self.set.library_key).password(true).hint_text("library key").desired_width(200.0)); }
-                    if ui.button("Open library").clicked() { self.args.db = None; self.set.save(); self.open_library(); }
-                });
-            });
-            return;
-        }
-        let tw = self.set.tree_width.round();
-        let tree = Rect::from_min_size(full.min, vec2(tw, full.height()));
-        ui.painter().rect_filled(tree, 0.0, Color32::from_rgb(0x15, 0x15, 0x15));
-        let branches = self.branches();
-        self.tree_sel = self.tree_sel.min(branches.len() - 1);
-        let mut click = None;
-        ui.scope_builder(UiBuilder::new().max_rect(tree.shrink2(vec2(0.0, 4.0))), |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let rh = 23.0;
-            let mut sa = ScrollArea::vertical().id_salt("tree").auto_shrink(false);
-            if std::mem::take(&mut self.tree_scroll) { sa = sa.vertical_scroll_offset(reveal(self.tree_sel, branches.len(), rh, self.scrolled[0])); }
-            let out = sa.show_rows(ui, rh, branches.len(), |ui, range| for i in range {
-                let b = &branches[i];
-                let (r, resp) = ui.allocate_exact_size(vec2(tw, rh), Sense::click());
-                let cur = i == self.tree_sel && self.in_tree;
-                let open = !b.folder && b.id == self.open_list;
-                if cur { ui.painter().rect_filled(r, 0.0, SELECT); } else if open { ui.painter().rect_filled(r, 0.0, HOVER); } else if resp.hovered() { ui.painter().rect_filled(r, 0.0, RAISED); }
-                let x = r.left() + 10.0 + b.depth as f32 * 14.0;
-                let y = r.center().y;
-                let col = if b.smart { Color32::from_gray(0x5A) } else { INK };
-                let p = ui.painter();
-                if b.folder {
-                    let t = if b.open { vec![pos2(x, y - 2.5), pos2(x + 8.0, y - 2.5), pos2(x + 4.0, y + 3.0)] } else { vec![pos2(x + 1.5, y - 4.0), pos2(x + 7.0, y), pos2(x + 1.5, y + 4.0)] };
-                    p.add(Shape::convex_polygon(t, MUTED, Stroke::NONE));
-                    p.rect_filled(Rect::from_min_size(pos2(x + 13.0, y - 5.5), vec2(6.0, 3.0)), 1.0, MUTED);
-                    p.rect_filled(Rect::from_min_size(pos2(x + 13.0, y - 4.0), vec2(13.0, 9.5)), 1.0, MUTED);
-                } else {
-                    for k in 0..3 { p.line_segment([pos2(x + 13.0, y - 4.0 + k as f32 * 4.0), pos2(x + if k == 2 { 20.0 } else { 26.0 }, y - 4.0 + k as f32 * 4.0)], stroke(1.5, MUTED)); }
-                }
-                cell(ui, x + 33.0, y, r.right() - x - 40.0, &b.name, text(14.5), col);
-                if resp.clicked() { click = Some(i); }
-            });
-            self.scrolled[0] = (out.state.offset.y, out.inner_rect.height());
-        });
-        let edge = ui.interact(Rect::from_min_max(pos2(tree.right() - 4.0, full.top()), pos2(tree.right() + 4.0, full.bottom())), ui.id().with("tree width"), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeHorizontal);
-        let wide = edge.hovered() || edge.dragged();
-        if let (true, Some(p)) = (edge.dragged(), edge.interact_pointer_pos()) { self.set.tree_width = (p.x - full.left()).clamp(TREE.0, TREE.1); }
-        if edge.double_clicked() { self.set.tree_width = 240.0; }
-        if edge.drag_stopped() || edge.double_clicked() { self.set.save(); }
-        edge.on_hover_text("Drag to change the width of the playlists, double-click to reset");
-        if wide { ui.painter().line_segment([tree.right_top(), tree.right_bottom()], stroke(2.0, INK)); }
-        if let Some(i) = click { self.tree_sel = i; self.in_tree = true; self.enter(); }
-
-        let area = Rect::from_min_max(pos2(tree.right() + 1.0, full.top()), full.max);
-        ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
-            let top = Rect::from_min_size(area.min, vec2(area.width(), 32.0));
-            ui.scope_builder(UiBuilder::new().max_rect(top.shrink2(vec2(8.0, 4.0))), |ui| ui.horizontal(|ui| {
-                let name = branches.iter().find(|b| !b.folder && b.id == self.open_list).map_or("Playlist", |b| &b.name);
-                ui.label(RichText::new(name).font(bold(15.5)));
-                ui.label(RichText::new(format!("{} {}", self.shown.len(), if self.shown.len() == 1 { "track" } else { "tracks" })).color(MUTED));
-                let gone = self.rows.iter().filter(|r| self.files.gone(&r.path) == Some(Gone::Missing)).count();
-                if gone > 0 { ui.label(RichText::new(if gone == 1 { "1 file missing".into() } else { format!("{gone} files missing") }).color(CUE)).on_hover_text("These tracks are marked with ! in the list.\nIs a USB stick or drive not connected? They come back by themselves once the files are there.\nMoved files: use rekordbox's Relocate, then open the playlist again."); }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(TextEdit::singleline(&mut self.search).hint_text("Search title or artist").desired_width(230.0)).changed() {
-                        self.sel = 0; self.filter();
-                        if self.search.trim().eq_ignore_ascii_case("acid") { for d in self.shown_decks { self.surprise(ui.ctx(), d, Egg::Acid); } }
-                    }
-                    let l = &v.seen.look;
-                    let theirs = (!l.title.is_empty()).then(|| if l.artist.is_empty() { l.title.clone() } else { format!("{}, {}", l.title, l.artist) });
-                    for d in [self.shown_decks[1], self.shown_decks[0]] { if ui.add_enabled(!self.shown.is_empty(), Button::new(format!("Load {}", d + 1))).on_hover_text(format!("Load the selected track to deck {}", d + 1)).clicked() { self.load(d); } }
-                    if let Some(n) = self.node.preview.now() {
-                        ui.add_space(10.0);
-                        if ui.add(Button::new(RichText::new("Stop").color(Color32::BLACK)).fill(INK)).on_hover_text("Stop the preview").clicked() { self.node.preview.stop(); }
-                        let g = short(ui, &format!("Preview: {}", n.title), text(14.5), INK, (ui.available_width() - 60.0).clamp(40.0, 300.0));
-                        let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 4.0, 20.0), Sense::hover());
-                        ui.painter().galley(pos2(r.left(), r.center().y - g.size().y / 2.0), g, INK);
-                    } else if let Some(t) = theirs {
-                        ui.add_space(10.0);
-                        let g = short(ui, &t, text(14.5), INK, (ui.available_width() - 110.0).min(360.0));
-                        if g.size().x > 40.0 {
-                            let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 86.0, 20.0), Sense::hover());
-                            ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(0.0, 2.0), vec2(4.0, 16.0)), 2.0, them());
-                            label(ui, r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Looking at", text(14.5), MUTED);
-                            ui.painter().galley(pos2(r.left() + 78.0, r.center().y - g.size().y / 2.0), g, INK);
-                            resp.on_hover_text("What the other DJ has selected in their browser");
-                        }
-                    }
-                });
-            }));
-            let w = area.width();
-            // Left edges: deck mark, preview, artwork, title, artist, BPM, key, time, and the number after the mark.
-            let rh = 32.0;
-            // What the crowd hears decides which keys fit: the master, or any loaded deck.
-            let lead = pick(v.mix[LEADER].v, 8.0).min(DECKS - 1);
-            let master_key = std::iter::once(lead).chain((0..DECKS).filter(|d| v.decks[*d].playing)).find_map(|d| v.tracks[d].as_ref().and_then(|t| Tone::read(&t.meta.key, v.decks[d].key as i32)));
-            let x = self.set.cols.edges(w, rh - 2.0);
-            let pw = x[2] - x[1] - 4.0;
-            let head = Rect::from_min_size(pos2(area.left(), top.bottom()), vec2(w, 20.0));
-            ui.painter().rect_filled(head, 0.0, Color32::from_rgb(0x26, 0x26, 0x26));
-            for (i, name, c) in [(0, "#", Some(Column::List)), (1, "Preview", None), (3, "Track title", Some(Column::Title)), (4, "Artist", Some(Column::Artist)), (5, "BPM", Some(Column::Bpm)), (6, "Key", Some(Column::Key)), (7, "Time", Some(Column::Time))] {
-                let r = Rect::from_min_max(pos2(area.left() + x[i] + if i == 0 { 22.0 } else { 0.0 }, head.top()), pos2(area.left() + x.get(i + 1).copied().unwrap_or(w), head.bottom()));
-                let hov = c.map_or(false, |c| {
-                    let resp = ui.interact(r, ui.id().with(name), Sense::click());
-                    if resp.clicked() { self.sort = if self.sort.0 != c { (c, true) } else if self.sort.1 { (c, false) } else { (Column::List, true) }; self.filter(); }
-                    resp.hovered()
-                });
-                let t = label(ui, r.left_center(), Align2::LEFT_CENTER, name, text(13.0), if hov { INK } else { MUTED });
-                if c == Some(self.sort.0) { triangle(ui.painter(), pos2(t.right() + 9.0, head.center().y + if self.sort.1 { -3.0 } else { 3.0 }), 6.0, self.sort.1, INK); }
-            }
-            // Drag the lines between the headings to change the widths.
-            for i in [2, 4, 5, 6, 7] {
-                let line = pos2(area.left() + x[i] - 5.0, head.center().y);
-                let resp = ui.interact(Rect::from_center_size(line, vec2(9.0, 20.0)), ui.id().with(("width", i)), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeHorizontal);
-                let on = resp.hovered() || resp.dragged();
-                ui.painter().line_segment([line - vec2(0.0, 7.0), line + vec2(0.0, 7.0)], stroke(if on { 2.0 } else { 1.0 }, if on { INK } else { Color32::from_gray(0x55) }));
-                if resp.dragged() { self.set.cols.drag(i, resp.drag_delta().x, w, rh - 2.0); }
-                if resp.double_clicked() { self.set.cols.reset(i); }
-                if resp.drag_stopped() || resp.double_clicked() { self.set.save(); }
-                resp.on_hover_text("Drag to change the width, double-click to reset");
-            }
-            let body = Rect::from_min_max(head.left_bottom(), area.max);
-            let (mut load, mut listen) = (None, None);
-            let playing = self.node.preview.now().map(|n| (n.id, self.node.preview.pos()));
-            ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                let mut sa = ScrollArea::vertical().id_salt("rows").auto_shrink(false);
-                if std::mem::take(&mut self.scroll_to) { sa = sa.vertical_scroll_offset(reveal(self.sel, self.shown.len(), rh, self.scrolled[1])); }
-                let out = sa.show_rows(ui, rh, self.shown.len(), |ui, range| for i in range {
-                    let row = self.rows[self.shown[i]].clone();
-                    let (r, resp) = ui.allocate_exact_size(vec2(w, rh), Sense::click_and_drag());
-                    if i != self.sel && master_key.zip(Tone::read(&row.key, 0)).map_or(false, |(a, b)| a.far(b) <= self.set.key_steps) { ui.painter().rect_filled(r, 0.0, Color32::from_rgb(0x14, 0x2C, 0x1A)); }
-                    if i == self.sel { ui.painter().rect_filled(r, 0.0, if self.in_tree { HOVER } else { SELECT }); } else if resp.hovered() { ui.painter().rect_filled(r, 0.0, RAISED); }
-                    ui.painter().line_segment([r.left_bottom(), r.right_bottom()], stroke(1.0, Color32::from_rgb(0x26, 0x26, 0x26)));
-                    let cy = r.center().y;
-                    let at = |i: usize| r.left() + x[i];
-                    self.thumb(&row);
-                    let gone = self.files.gone(&row.path);
-                    let (wave, art) = self.thumbs.ready(&row.id).map_or((vec![], None), |t| (t.wave.clone(), t.art.clone()));
-                    let pr = Rect::from_min_size(pos2(at(1), r.top() + 2.0), vec2(pw, rh - 4.0));
-                    ui.painter().rect_filled(pr, 0.0, WELL);
-                    // Dimmed, so the cues stand out.
-                    let low = Rect::from_min_max(pos2(pr.left(), pr.top() + 14.0), pr.max);
-                    half_wave(&ui.painter_at(low), low, &wave, 0.0);
-                    ui.painter().rect_filled(low, 0.0, Color32::from_black_alpha(105));
-                    // Cue points on the preview; on a deck, as they are there now.
-                    let deck = (0..DECKS).find(|d| v.tracks[*d].as_ref().and_then(|t| self.row_of.get(&t.id)) == Some(&row.id));
-                    let live = deck.and_then(|d| Some((d, v.tracks[d].as_ref()?))).map(|(d, t)| {
-                        let mut m: Vec<library::Mark> = v.hot[d].iter().enumerate().filter_map(|(i, h)| h.map(|h| library::Mark { slot: Some(i), start: h.start, rgb: h.rgb, name: t.meta.cue_name(i, &h).into() })).collect();
-                        m.extend(v.memory[d].iter().map(|x| library::Mark { slot: None, start: x.start, rgb: [255, 59, 48], name: x.name.clone() }));
-                        m.sort_by(|a, b| a.start.total_cmp(&b.start));
-                        m
-                    });
-                    if let Some(m) = live.as_ref().or(self.marks.get(&row.id)).filter(|m| !m.is_empty() && row.length > 0) {
-                        let p = ui.painter_at(pr);
-                        let at = |c: &library::Mark| pr.left() + (c.start / row.length as f64).clamp(0.0, 1.0) as f32 * (pr.width() - 2.0) + 1.0;
-                        for c in m.iter().filter(|c| c.slot.is_none()) { triangle(&p, pos2(at(c), low.top() + 6.0), 6.0, false, MEMORY); }
-                        let hot: Vec<&library::Mark> = m.iter().filter(|c| c.slot.is_some()).collect();
-                        for (n, c) in hot.iter().enumerate() {
-                            let col = Color32::from_rgb(c.rgb[0], c.rgb[1], c.rgb[2]);
-                            p.rect_filled(Rect::from_min_max(pos2(at(c) - 1.0, pr.top()), pos2(at(c) + 1.0, pr.bottom())), 0.0, col);
-                            // The name takes the room up to the next cue.
-                            let left = at(c).min(pr.right() - 13.0) - 1.0;
-                            let end = hot.get(n + 1).map_or(pr.right(), |c| at(c) - 2.0).max(left + 6.0).min(pr.right());
-                            let q = p.with_clip_rect(Rect::from_min_max(pos2(left, pr.top()), pos2(end, pr.bottom())).intersect(p.clip_rect()));
-                            let name = format!("{} {}", (b'A' + c.slot.unwrap_or(0) as u8) as char, c.name);
-                            let g = short(ui, name.trim_end(), bold(12.5), ink_on(col), (end - left - 5.0).max(9.0));
-                            q.rect_filled(Rect::from_min_size(pos2(left, pr.top()), vec2(g.size().x + 6.0, 14.0)), 0.0, col);
-                            q.galley(pos2(left + 3.0, pr.top() + 7.0 - g.size().y / 2.0), g, ink_on(col));
-                        }
-                        if ui.rect_contains_pointer(pr) {
-                            let list = m.iter().map(|c| format!("{}  {:02}:{:02}  {}", c.slot.map_or("Memory".into(), |i| ((b'A' + i as u8) as char).to_string()), (c.start.max(0.0) / 60.0) as u32, (c.start.max(0.0) % 60.0) as u32, c.name)).collect::<Vec<_>>().join("\n");
-                            resp.clone().on_hover_text_at_pointer(list);
-                        }
-                    }
-                    // Preview: click where you want to listen; the button plays from the start or stops.
-                    if gone.is_none() {
-                        let pre = ui.interact(pr, ui.id().with(("listen", &row.id)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-                        let here = playing.as_ref().filter(|p| p.0 == row.id).map(|p| p.1);
-                        let len = row.length.max(1) as f64;
-                        let x_of = |t: f64| pr.left() + (t / len).clamp(0.0, 1.0) as f32 * pr.width();
-                        if let Some(t) = here {
-                            let x = x_of(t);
-                            ui.painter().rect_filled(Rect::from_min_max(pr.min, pos2(x, pr.bottom())), 0.0, Color32::from_white_alpha(38));
-                            ui.painter().rect_filled(Rect::from_center_size(pos2(x, pr.center().y), vec2(3.0, pr.height())), 0.0, INK);
-                        }
-                        let b = Rect::from_min_size(pos2(pr.left(), pr.top()), vec2(20.0, pr.height()));
-                        let mouse = pre.hover_pos();
-                        if here.is_some() || mouse.is_some() {
-                            let on_b = mouse.map_or(false, |m| b.contains(m));
-                            if let Some(m) = mouse.filter(|_| !on_b) { ui.painter().rect_filled(Rect::from_center_size(pos2(m.x, pr.center().y), vec2(1.0, pr.height())), 0.0, INK); }
-                            ui.painter().rect_filled(b, 0.0, if on_b { INK } else { Color32::from_rgb(0x30, 0x30, 0x30) });
-                            let c = if on_b { Color32::BLACK } else { INK };
-                            if here.is_some() { ui.painter().rect_filled(Rect::from_center_size(b.center(), vec2(9.0, 9.0)), 0.0, c); }
-                            else { let m = b.center(); ui.painter().add(Shape::convex_polygon(vec![m + vec2(-4.0, -6.0), m + vec2(6.0, 0.0), m + vec2(-4.0, 6.0)], c, Stroke::NONE)); }
-                            if pre.clicked() { listen = Some((i, row.clone(), if on_b { here.is_none().then_some(0.0) } else { mouse.map(|m| ((m.x - pr.left()) / pr.width()) as f64 * len) })); }
-                        }
-                    }
-                    self.art(ui, Rect::from_min_size(pos2(at(2), r.top() + 1.0), Vec2::splat(rh - 2.0)), art.as_ref());
-                    if let Some(g) = gone {
-                        // Dimmed, with the same sign as in rekordbox.
-                        ui.painter().rect_filled(Rect::from_min_max(pos2(at(1), r.top()), pos2(at(3) - 4.0, r.bottom() - 1.0)), 0.0, Color32::from_black_alpha(150));
-                        let c = pos2(at(2) + (rh - 2.0) / 2.0, cy);
-                        ui.painter().circle_filled(c, 9.0, if g == Gone::Missing { CUE } else { MUTED });
-                        label(ui, c, Align2::CENTER_CENTER, "!", bold(15.0), Color32::BLACK);
-                        if ui.rect_contains_pointer(r) && !ui.rect_contains_pointer(pr) {
-                            resp.clone().on_hover_text_at_pointer(match g { Gone::Missing => format!("File missing\n{}", if row.path.is_empty() { "No file is known for this track." } else { &row.path }), Gone::Streaming => "From a streaming service. SpectreDeck can only play files on this computer.".into() });
-                        }
-                    }
-                    let (ink, muted) = if gone.is_some() { (Color32::from_gray(0x80), Color32::from_gray(0x66)) } else { (INK, MUTED) };
-                    label(ui, pos2(at(1) - 8.0, cy), Align2::RIGHT_CENTER, self.shown[i] + 1, text(14.0), MUTED);
-                    if let Some(d) = deck {
-                        let b = Rect::from_center_size(pos2(at(0) + 8.0, cy), vec2(15.0, 17.0));
-                        ui.painter().rect_filled(b, 1.0, if v.decks[d].playing { PLAY } else { MUTED });
-                        label(ui, b.center(), Align2::CENTER_CENTER, d + 1, bold(13.0), Color32::BLACK);
-                    }
-                    cell(ui, at(3), cy, x[4] - x[3] - 12.0, &row.title, text(15.0), ink);
-                    cell(ui, at(4), cy, x[5] - x[4] - 12.0, &row.artist, text(15.0), muted);
-                    let bpm = tempo(&row);
-                    if bpm > 0.0 { label(ui, pos2(at(5), cy), Align2::LEFT_CENTER, format!("{bpm:.2}"), text(15.0), ink); }
-                    let name = keys::text(&row.key, self.set.keys, 0);
-                    match master_key.zip(Tone::read(&row.key, 0)).map(|(a, b)| a.far(b)).filter(|n| *n <= self.set.key_steps) {
-                        Some(n) => {
-                            // The closer, the stronger: solid for the same key.
-                            let c = Color32::from_rgb(0x4C, 0xE0, 0x6A);
-                            let g = ui.painter().layout_no_wrap(name, bold(15.0), if n == 0 { Color32::BLACK } else { INK });
-                            let b = Rect::from_min_size(pos2(at(6) - 6.0, cy - 10.0), vec2(g.size().x + 12.0, 20.0));
-                            ui.painter().rect_filled(b, 4.0, c.gamma_multiply(match n { 0 => 1.0, 1 => 0.55, 2 => 0.32, _ => 0.2 }));
-                            ui.painter().galley(pos2(at(6), cy - g.size().y / 2.0), g, INK);
-                        }
-                        None => { label(ui, pos2(at(6), cy), Align2::LEFT_CENTER, name, text(15.0), if master_key.is_some() && self.set.key_steps >= 0 { Color32::from_gray(0x92) } else { Color32::from_rgb(0x7F, 0xD6, 0x8A) }); }
-                    }
-                    label(ui, pos2(at(7), cy), Align2::LEFT_CENTER, format!("{:02}:{:02}", row.length / 60, row.length % 60), text(15.0), MUTED);
-                    if resp.clicked() { self.sel = i; self.in_tree = false; }
-                    if resp.drag_started_by(PointerButton::Primary) { self.sel = i; self.in_tree = false; self.drag = Some(row.clone()); }
-                    if resp.double_clicked() { load = Some(i); }
-                });
-                self.scrolled[1] = (out.state.offset.y, out.inner_rect.height());
-                if self.shown.is_empty() { label(ui, body.center_top() + vec2(0.0, 24.0), Align2::CENTER_CENTER, if self.search.is_empty() { "This playlist is empty." } else { "No track matches that search." }, text(14.5), MUTED); }
-            });
-            if let Some((i, row, from)) = listen {
-                (self.sel, self.in_tree) = (i, false);
-                match from { Some(t) => self.preview(&row, t), None => self.node.preview.stop() }
-            }
-            if let Some(i) = load { self.sel = i; let d = self.free_deck(v); self.load(d); }
-        });
-    }
 
     fn bar(&mut self, ui: &mut Ui, v: &View, st: &net::Status) {
         ui.horizontal(|ui| {
@@ -2433,7 +2103,7 @@ impl App {
         self.show_settings = open && !close;
         if save { self.set.save(); }
         // The list shows the tempos that the decks will.
-        if reopen && self.lib.is_some() { self.thumbs.forget(); self.open_library(); self.resume(); }
+        if reopen && !self.home.is_empty() { self.thumbs.forget(); self.open_library(); self.resume(); }
     }
 
     fn test_hooks(&mut self, v: &View, st: &net::Status) {

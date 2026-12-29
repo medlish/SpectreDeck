@@ -8,7 +8,7 @@ SpectreDeck lets two DJs play back to back over the internet, each on their own 
 - The controller's driver from Pioneer DJ or AlphaTheta, if it has one. The DDJ-FLX10 needs it.
 - The **same version of SpectreDeck on both PCs**.
 - An ordinary internet connection. A network cable is better than Wi-Fi.
-- For your playlists: rekordbox 6 or 7 on the same PC. Without it you can still drop music files onto a deck.
+- Music: your rekordbox 6 or 7 library on the same PC, your VirtualDJ library, or simply folders with music files.
 
 ## Set up once
 
@@ -22,7 +22,7 @@ Do this a day before you play, not five minutes before.
 6. Load a track and press Play. Check the master, then the headphones with a channel's CUE button.
 7. Enter your DJ name under **Preferences, General**.
 
-Your rekordbox library is only read, never changed. Hot cues and memory cues you set in SpectreDeck are not saved to rekordbox.
+Your rekordbox library is only read, never changed. Hot cues and memory cues you set in SpectreDeck are saved, but in SpectreDeck's own file and not in rekordbox.
 
 **VirtualDJ instead of rekordbox.** Point SpectreDeck at your VirtualDJ `database.xml` (under `Documents\VirtualDJ` or `AppData\Local\VirtualDJ`) in place of rekordbox's `master.db`, and it reads your VirtualDJ tracks, hot cues, loops and playlists the same way. It is only read, never changed, and needs no key. The track waveforms are drawn from the audio, so they look a little different from rekordbox's colouring but sit on the beat the same.
 
@@ -54,7 +54,29 @@ In a session both of you have the same grid, whoever corrects it, and it is save
 
 **Finding a place in the track.** Click or drag on the small waveform. A paused deck moves along, so you can look through the track in the big waveform. A playing deck plays on while you drag, and jumps once when you let go. To call it off, move the mouse well above or below the waveform before letting go.
 
-**Sizes.** Preferences, View sets the size of the whole interface, as do Ctrl with + and −; Ctrl 0 resets it. It gets as large as the window has room for. Drag the lower edge of the big waveforms to make them lower or higher, which gives the browser more or less room. The line beside the playlists can be dragged as well. A double-click resets either.
+**Your own library.** SPECTREDECK, above the playlists of your other DJ program, is yours to fill. Nothing in it touches rekordbox or VirtualDJ.
+
+| To do this | Do that |
+| --- | --- |
+| New playlist, smart list or folder | The + beside SPECTREDECK, or right-click there |
+| Add tracks | Drag them from the list onto a playlist, or right-click them and choose **Add to playlist**. Dropped onto the word SPECTREDECK, they become a new playlist |
+| Select several tracks | Ctrl or SHIFT with a click, Ctrl A for all |
+| Copy a playlist or a whole folder from rekordbox or VirtualDJ | Right-click it and choose **Copy to SpectreDeck**, or drag it there. The copy is independent from then on |
+| Change the order | Sort by #, then drag the tracks. Playlists and folders can be dragged as well |
+| Rename | F2 or right-click |
+| Take tracks out of a playlist | Delete. The files stay where they are |
+| Undo | Ctrl Z, up to 30 steps |
+| Add music files that no DJ program knows | Drop files or folders from Windows onto the browser, or use the + menu. Title, artist, key and tempo are read from the files, and SpectreDeck measures the tempo where there is none |
+
+**Smart lists** fill themselves. Give them one or more rules, for example *genre contains drum* and *BPM from 170 to 176* and *key goes with 8A*. There are rules for title, artist, genre, folder, tempo, year, length, rating, key, when a track was added, and whether it has hot cues. They look through your whole collection, whichever program it came from, and are always up to date. While you edit the rules you see how many tracks fit.
+
+The library is one file, `%APPDATA%\SpectreDeck\library.json`, with the version before it as `library.backup.json`.
+
+**Your cues.** Hot cues and memory cues that you set or delete are kept in `%APPDATA%\SpectreDeck\cues.jsonl`. From then on, that track uses these in place of the ones in rekordbox or VirtualDJ. In a session they are saved on the computer of the DJ who changes them. To go back to the ones from your library, right-click the track, choose **Use the library's cues again**, and load it again.
+
+**Reading the waveform.** Bass is red, the middle green and the hi-hats blue, as in rekordbox's RGB view. A kick is pure red, and everything at once is pink to white.
+
+**Sizes.** Preferences, View sets the size of the whole interface, as do Ctrl with + and −; Ctrl 0 resets it. It gets as large as the window has room for. Drag the lower edge of the big waveforms to make them lower or higher, which gives the browser more or less room. The lower edge of the decks works the same way, and the mixer goes along. Push it up far enough and only the titles stay, as with **Large browser**. The line beside the playlists can be dragged as well. A double-click resets any of them.
 
 ## Play together
 
@@ -128,7 +150,7 @@ If it stays on the relay, try these in order:
 
 **If the connection drops,** your decks keep playing on your side. Start a new session. The guest then gets the host's decks as they are at that moment.
 
-**It remembers your setup.** Tempo range, pad pages, effects, levels and the open playlist come back next time. Hot cues and memory cues you set in SpectreDeck are forgotten when you close it.
+**It remembers your setup.** Tempo range, pad pages, effects, levels and the open playlist come back next time. Hot cues and memory cues are kept as well.
 
 ## Good habits
 

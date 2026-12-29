@@ -9,6 +9,9 @@ What is planned for later is in [ROADMAP.md](ROADMAP.md).
 - Try the window on Linux: `cargo run -- --window --db <copy of master.db> --rows 1,10 --play`. More switches are in `src/main.rs`. Set `XDG_CONFIG_HOME` to an empty folder to keep your own settings out of it.
 - Beat detection (`src/beats.rs`) was tuned against rekordbox's grids of 95 club tracks: tempo 94 of 95, beats within 15 ms on 81, and the right beat of the bar on 76 of those 81. On at least three of the others our grid follows the kick better. Trying more cues for beat or off-beat (hats, bass, where the file starts) gained one track at most. Raise `VERSION` in `src/analysis.rs` after changing it, so old results are measured again.
 - A corrected beat grid makes a new `Track` that shares the old one's audio (`Track::regrid`). The sound engine and Master Tempo tell by that shared audio that nothing audible changed. The jog displays get the track again once the grid has rested for 0.7 s, as the beat lines are part of the waveform there.
+- The waveform's colours (`decode::waveform`) were fitted to rekordbox's own, column by column on 40 tracks: on average 0.6 of the 7 steps apart per colour.
+- Files of our own: things about a sound or a file are `Book`s (`src/book.rs`): one line of JSON per entry, the last line for an id counts, and bad lines are skipped. The library is one JSON file, because its parts belong together.
+- `Home` (`src/home.rs`) is what the browser asks. It puts our library (`src/own.rs`) and the `Source` of another program side by side. Tracks that both have, by path, are one row, with the other program's data.
 - The library key is never in the source. It comes from `SPECTREDECK_LIBRARY_KEY` at build time or from the user.
 - rekordbox's library, settings and MIDI lists are only ever read.
 

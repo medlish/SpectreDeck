@@ -24,6 +24,11 @@ pub struct Playlist { pub id: String, pub name: String, pub folder: bool, pub sm
 pub struct Row {
     pub id: String, pub title: String, pub artist: String, pub key: String,
     pub bpm: f64, pub length: i64, pub path: String, pub anlz: String, pub image: String,
+    pub genre: String, pub year: i64, pub rating: i64, /** Day it was added, counted from 1970; 0 if unknown. */ pub added: i64,
+}
+impl Row {
+    /// A loose file, which no library but ours knows.
+    pub fn is_file(&self) -> bool { self.id.starts_with("file:") }
 }
 
 /// A cue in the track list: a hot cue with its number, or a memory cue.
@@ -33,6 +38,8 @@ pub struct Mark { pub slot: Option<usize>, pub start: f64, pub rgb: [u8; 3], pub
 /// A read-only music library SpectreDeck can browse and load from. rekordbox and
 /// VirtualDJ each implement it; a new program is a new file, not a change here.
 pub trait Source {
+    /// Of the program it belongs to.
+    fn name(&self) -> &'static str;
     /// The folder/playlist tree.
     fn playlists(&self) -> Result<Vec<Playlist>>;
     /// Rows of one playlist, or the whole collection when `None`.
@@ -56,6 +63,9 @@ pub fn open(path: &Path, key: &str) -> Result<Box<dyn Source>> {
     if start.first() == Some(&b'<') { Ok(Box::new(crate::vdj::Vdj::open(path)?)) }
     else { Ok(Box::new(Library::open(path, key)?)) }
 }
+
+/// "2025-05-09" as days since 1970.
+fn day(s: &str) -> i64 { s.get(..10).and_then(|s| s.parse::<chrono::NaiveDate>().ok()).map_or(0, |d| d.signed_duration_since(chrono::NaiveDate::default()).num_days()) }
 
 pub struct Library { db: Connection, share: PathBuf }
 
@@ -93,11 +103,12 @@ impl Library {
 
     /// Tracks of a playlist, or the whole collection.
     pub fn tracks(&self, playlist: Option<&str>) -> Result<Vec<Row>> {
-        const COLS: &str = "c.ID, c.Title, a.Name, k.ScaleName, c.BPM, c.Length, c.FolderPath, c.AnalysisDataPath, c.ImagePath";
-        const JOIN: &str = "LEFT JOIN djmdArtist a ON c.ArtistID = a.ID LEFT JOIN djmdKey k ON c.KeyID = k.ID";
+        const COLS: &str = "c.ID, c.Title, a.Name, k.ScaleName, c.BPM, c.Length, c.FolderPath, c.AnalysisDataPath, c.ImagePath, g.Name, c.ReleaseYear, c.Rating, c.StockDate";
+        const JOIN: &str = "LEFT JOIN djmdArtist a ON c.ArtistID = a.ID LEFT JOIN djmdKey k ON c.KeyID = k.ID LEFT JOIN djmdGenre g ON c.GenreID = g.ID";
         let read = |r: &rusqlite::Row| {
             let s = |i| r.get::<_, Option<String>>(i).map(|x| x.unwrap_or_default());
-            Ok(Row { id: s(0)?, title: s(1)?, artist: s(2)?, key: s(3)?, bpm: r.get::<_, Option<i64>>(4)?.unwrap_or(0) as f64 / 100.0, length: r.get::<_, Option<i64>>(5)?.unwrap_or(0), path: s(6)?, anlz: s(7)?, image: s(8)? })
+            Ok(Row { id: s(0)?, title: s(1)?, artist: s(2)?, key: s(3)?, bpm: r.get::<_, Option<i64>>(4)?.unwrap_or(0) as f64 / 100.0, length: r.get::<_, Option<i64>>(5)?.unwrap_or(0), path: s(6)?, anlz: s(7)?, image: s(8)?,
+                genre: s(9)?, year: r.get::<_, Option<i64>>(10)?.unwrap_or(0), rating: r.get::<_, Option<i64>>(11)?.unwrap_or(0), added: day(&s(12)?) })
         };
         Ok(match playlist {
             Some(p) => self.db.prepare(&format!("SELECT {COLS} FROM djmdSongPlaylist sp JOIN djmdContent c ON sp.ContentID = c.ID {JOIN} WHERE sp.PlaylistID = ?1 AND sp.rb_local_deleted = 0 ORDER BY sp.TrackNo"))?
@@ -146,9 +157,10 @@ impl Library {
     }
 }
 
-/// The rekordbox library as a `Source`. The methods above are left exactly as they
-/// were and tested on real gear; this only exposes them through the shared trait.
+/// The rekordbox library as a `Source`. The methods above were tested on real
+/// gear; this only exposes them through the shared trait.
 impl Source for Library {
+    fn name(&self) -> &'static str { "rekordbox" }
     fn playlists(&self) -> Result<Vec<Playlist>> { Library::playlists(self) }
     fn tracks(&self, playlist: Option<&str>) -> Result<Vec<Row>> { Library::tracks(self, playlist) }
     fn all_cues(&self) -> Result<std::collections::HashMap<String, Vec<Mark>>> { Library::all_cues(self) }
@@ -172,11 +184,14 @@ impl Job {
     /// analysis file (VirtualDJ). The grid and cues are shifted for decoder padding
     /// in `run`, the same as rekordbox's.
     pub fn with(row: Row, grid: Option<Grid>, hot: [Option<HotCue>; HOTS], memory: Vec<Mem>, names: [String; HOTS]) -> Self {
-        Job { row, dat: None, grid, hot, memory, names, art: None }
+        let art = Some(PathBuf::from(&row.path));
+        Job { row, dat: None, grid, hot, memory, names, art }
     }
-    pub fn for_file(p: &Path) -> Self {
-        let title = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        Job { row: Row { title, path: p.to_string_lossy().into_owned(), ..Default::default() }, dat: None, grid: None, hot: [None; HOTS], memory: vec![], names: Default::default(), art: None }
+    pub fn for_file(p: &Path) -> Self { Self::for_row(crate::own::from_file(p)) }
+    /// A loose file, with what its tags say.
+    pub fn for_row(row: Row) -> Self {
+        let art = Some(PathBuf::from(&row.path));
+        Job { row, dat: None, grid: None, hot: [None; HOTS], memory: vec![], names: Default::default(), art }
     }
     pub fn run(self) -> Result<Track> {
         let p = Path::new(&self.row.path);
@@ -187,9 +202,10 @@ impl Job {
         if p.metadata()?.len() > crate::net::MAX_FILE { bail!("“{}” is larger than 500 MB", self.row.title); }
         let bytes: Arc<[u8]> = std::fs::read(p)?.into();
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let loose = self.row.is_file();
         let mut t = decode::build(bytes, &ext, TrackMeta { title: self.row.title, artist: self.row.artist, key: self.row.key, bpm: self.row.bpm, hot: self.hot, memory: self.memory, names: self.names, ..Default::default() })?;
         if let Some(g) = self.grid { t.meta.grid = g; }
-        t.meta.art = self.art.and_then(|p| std::fs::read(p).ok()).and_then(|b| crate::thumbs::jpeg(&b)).unwrap_or_default();
+        t.meta.art = self.art.and_then(|p| crate::thumbs::picture(&p)).and_then(|b| crate::thumbs::jpeg(&b)).unwrap_or_default();
         if let Some(dat) = self.dat {
             if let Some(g) = std::fs::read(&dat).ok().and_then(|b| anlz::beat_grid(&b)) { t.meta.grid = g; }
             let cols = std::fs::read(dat.with_extension("EXT")).ok().and_then(|b| anlz::wave_columns(&b)).unwrap_or_default();
@@ -204,7 +220,7 @@ impl Job {
                 for m in &mut t.meta.memory { m.start += off; if let Some(e) = &mut m.end { *e += off; } }
             }
         }
-        if t.meta.grid.is_empty() { measure(&mut t, p); }
+        if t.meta.grid.is_empty() { measure(&mut t, p, loose); }
         t.fine = decode::fine(&t.audio, t.rate, &t.wave, t.wave_off).into();
         let even = crate::analysis::STEADY.load(std::sync::atomic::Ordering::Relaxed);
         if even { if let Some(g) = steady(&t, p) { t = t.regrid(&g, None); } }
@@ -213,15 +229,18 @@ impl Job {
             t = t.regrid(&g, Some(Slim::of(&t.meta.grid)));
             if even { if let Some(g) = steady(&t, p) { t = t.regrid(&g, t.meta.base.clone()); } }
         }
+        crate::cues::apply(t.id, &mut t.meta);
         Ok(t)
     }
 }
 
 /// A grid of our own, for a track that comes without one. If its library knows at
-/// least the tempo, that is kept.
-fn measure(t: &mut Track, p: &Path) {
+/// least the tempo, that is kept. The tempo written into a loose file (`loose`)
+/// only tells half from double.
+fn measure(t: &mut Track, p: &Path, loose: bool) {
     if !crate::analysis::wanted(t.len_s()) { return; }
     let own = crate::analysis::of(p, &t.audio, t.rate);
+    if loose && own.bpm > 0.0 { t.meta.bpm = [2.0, 0.5].into_iter().map(|k| own.bpm * k).find(|b| (b / t.meta.bpm - 1.0).abs() < 0.05).unwrap_or(own.bpm); }
     let known = t.meta.bpm > 0.0;
     t.meta.grid = if known && (own.bpm / t.meta.bpm - 1.0).abs() > 0.0005 {
         beats::at(&beats::Envelope::of(&t.audio, t.rate), t.meta.bpm).unwrap_or_default()
@@ -322,7 +341,7 @@ mod tests {
         let audio = crate::beats::tests::loop_at(128.0, 0.1, 60.0);
         let t = |rate: f64| Track { id: 1, audio: audio.clone().into(), wave: Default::default(), wave_off: 0.0, onsets: Default::default(), rate, first_sound: 0.0, meta: TrackMeta::default(), fine: Default::default() };
         let (mut song, mut set) = (t(44100.0), t(44100.0 * 60.0 / 1860.0));
-        measure(&mut song, Path::new("a song")); measure(&mut set, Path::new("a set"));
+        measure(&mut song, Path::new("a song"), false); measure(&mut set, Path::new("a set"), false);
         assert!((song.meta.bpm - 128.0).abs() < 0.1 && !song.meta.grid.is_empty());
         assert!(set.meta.bpm == 0.0 && set.meta.grid.is_empty());
         // An uneven grid from the library stays as it is.
