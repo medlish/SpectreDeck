@@ -159,7 +159,7 @@ impl Source for Library {
         // back to the audio, the same path VirtualDJ and dropped files take.
         let wave = match self.shared(&row.anlz) {
             Some(p) => WaveSrc::Ext(p),
-            None if !row.path.is_empty() => WaveSrc::Audio(PathBuf::from(&row.path)),
+            None if !row.path.is_empty() => WaveSrc::Audio(PathBuf::from(&row.path), row.length),
             None => WaveSrc::None,
         };
         (wave, self.shared(&row.image))
@@ -206,8 +206,13 @@ impl Job {
         }
         if t.meta.grid.is_empty() { measure(&mut t, p); }
         t.fine = decode::fine(&t.audio, t.rate, &t.wave, t.wave_off).into();
+        let even = crate::analysis::STEADY.load(std::sync::atomic::Ordering::Relaxed);
+        if even { if let Some(g) = steady(&t, p) { t = t.regrid(&g, None); } }
         // What was corrected by hand counts more than any library.
-        if let Some(g) = crate::analysis::fixed(t.id) { t = t.regrid(&g, Some(Slim::of(&t.meta.grid))); }
+        if let Some(g) = crate::analysis::fixed(t.id) {
+            t = t.regrid(&g, Some(Slim::of(&t.meta.grid)));
+            if even { if let Some(g) = steady(&t, p) { t = t.regrid(&g, t.meta.base.clone()); } }
+        }
         Ok(t)
     }
 }
@@ -215,12 +220,30 @@ impl Job {
 /// A grid of our own, for a track that comes without one. If its library knows at
 /// least the tempo, that is kept.
 fn measure(t: &mut Track, p: &Path) {
+    if !crate::analysis::wanted(t.len_s()) { return; }
     let own = crate::analysis::of(p, &t.audio, t.rate);
     let known = t.meta.bpm > 0.0;
     t.meta.grid = if known && (own.bpm / t.meta.bpm - 1.0).abs() > 0.0005 {
         beats::at(&beats::Envelope::of(&t.audio, t.rate), t.meta.bpm).unwrap_or_default()
     } else { own.grid(t.len_s()) };
     if !known { t.meta.bpm = own.bpm; }
+}
+
+/// One tempo for the whole track, if its grid has many.
+fn steady(t: &Track, p: &Path) -> Option<Slim> {
+    let old = &t.meta.grid;
+    if old.is_empty() || old.line.is_some() || !crate::analysis::wanted(t.len_s()) { return None; }
+    let own = crate::analysis::of(p, &t.audio, t.rate);
+    if own.bpm <= 0.0 { return None; }
+    // Half or double is a matter of taste, so there the library decides.
+    let mut each: Vec<f64> = old.beats.windows(2).map(|w| w[1] - w[0]).collect();
+    each.sort_by(f64::total_cmp);
+    let usual = 60.0 / each[each.len() / 2].max(1e-3);
+    let own = match [2.0, 0.5].into_iter().find(|k| (own.bpm * k / usual - 1.0).abs() < 0.05) {
+        Some(k) => beats::at(&beats::Envelope::of(&t.audio, t.rate), own.bpm * k)?,
+        None => own.grid(t.len_s()),
+    };
+    Some(Slim::steady(old, &own))
 }
 
 /// The padding at the start of a file, see `measure_offset`. Files without loss
@@ -290,5 +313,20 @@ mod tests {
         println!("{} playlists, {} tracks, {cues} cues, first: {:?}", count(&pl), all.len(), all[0]);
         assert_eq!((count(&pl), all.len(), cues), (155, 12, 80));
         assert_eq!(all.iter().filter_map(|t| l.all_cues().unwrap().get(&t.id).map(|c| c.len())).sum::<usize>(), 80);
+    }
+    #[test]
+    fn recorded_sets_are_left_alone() {
+        use crate::analysis::wanted;
+        assert!(wanted(0.0) && wanted(1800.0) && !wanted(1801.0));
+        // 31 minutes, at a low rate to keep it small.
+        let audio = crate::beats::tests::loop_at(128.0, 0.1, 60.0);
+        let t = |rate: f64| Track { id: 1, audio: audio.clone().into(), wave: Default::default(), wave_off: 0.0, onsets: Default::default(), rate, first_sound: 0.0, meta: TrackMeta::default(), fine: Default::default() };
+        let (mut song, mut set) = (t(44100.0), t(44100.0 * 60.0 / 1860.0));
+        measure(&mut song, Path::new("a song")); measure(&mut set, Path::new("a set"));
+        assert!((song.meta.bpm - 128.0).abs() < 0.1 && !song.meta.grid.is_empty());
+        assert!(set.meta.bpm == 0.0 && set.meta.grid.is_empty());
+        // An uneven grid from the library stays as it is.
+        set.meta.grid = Grid::new((0..90).map(|i| i as f64 * 0.5 + (i % 7) as f64 * 0.02).collect(), 1);
+        assert!(steady(&set, Path::new("a set")).is_none());
     }
 }

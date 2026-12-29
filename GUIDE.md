@@ -28,6 +28,10 @@ Your rekordbox library is only read, never changed. Hot cues and memory cues you
 
 **Tracks without a beat grid.** Files you drop onto a deck, and tracks your library has not analysed, are measured by SpectreDeck itself: tempo, beats and the first beat of the bar. The first load takes about half a second longer. In the track list, missing tempos fill in as you scroll. Results are kept in SpectreDeck's own file, `%APPDATA%\SpectreDeck\analysis.jsonl`, never in your rekordbox or VirtualDJ library; delete that file to have everything measured again. A grid from your library comes first, and one you corrected yourself comes before both. Compared with rekordbox on 95 songs, the tempo agreed on 94 and the beats on about 9 in 10. When it is wrong, the grid mostly sits on the off-beat, so give a new track a quick look before you use Sync. It expects one steady tempo, so live-played music that drifts will not fit.
 
+**Steady or dynamic tempo.** Some libraries let the BPM of a track change from beat to beat, and on ordinary club music that is often a wrong analysis. SpectreDeck therefore gives every track one BPM, which it measures itself where the library's grid is uneven. For music played by hand, choose Dynamic under Preferences, Analysis: then uneven grids are used as they are. This counts for tracks you load from then on. In a session, the setting of the DJ who loads the track counts for both.
+
+**Recorded sets.** Tracks longer than 30 minutes are not analysed, as a set has no one tempo. They play as usual, without a small waveform in the track list. The limit is under Preferences, Analysis.
+
 **Correcting a grid.** Press GRID, below the small waveform of a deck. In place of the pads you get:
 
 | Button | What it does |
@@ -45,6 +49,12 @@ Your rekordbox library is only read, never changed. Hot cues and memory cues you
 Everything also works while the track plays, and what the crowd hears does not jump. If a deck with SYNC on has its fader up, it goes along with the new grid only when you switch SYNC off and on or jump in the track. With the fader down it goes along at once.
 
 In a session both of you have the same grid, whoever corrects it, and it is saved for both. Corrections are kept in `%APPDATA%\SpectreDeck\grids.jsonl`, never in rekordbox or VirtualDJ, and are found again when a file was moved or renamed.
+
+**Original key and tempo.** Next to the title, the large numbers are the key and the BPM as you hear them. The small ones below are the track's own.
+
+**Finding a place in the track.** Click or drag on the small waveform. A paused deck moves along, so you can look through the track in the big waveform. A playing deck plays on while you drag, and jumps once when you let go. To call it off, move the mouse well above or below the waveform before letting go.
+
+**Sizes.** Preferences, View sets the size of the whole interface, as do Ctrl with + and −; Ctrl 0 resets it. It gets as large as the window has room for. Drag the lower edge of the big waveforms to make them lower or higher, which gives the browser more or less room. The line beside the playlists can be dragged as well. A double-click resets either.
 
 ## Play together
 

@@ -241,6 +241,21 @@ impl Slim {
         let n = (t / k + 1e-6).floor();
         Self { bpm, at: (t - n * k).max(0.0), first: (place - n as i64).rem_euclid(4) as u8 + 1, beats: vec![] }
     }
+    /// A steady grid in place of an uneven one. The tempo is the one measured in the
+    /// sound (`own`). Beats and bars stay where the old grid had them, if it agrees
+    /// with itself at this tempo. If it is scattered, `own` knows better, as it does
+    /// about the last few milliseconds.
+    pub fn steady(old: &Grid, own: &Grid) -> Self {
+        let Some((at, k)) = own.line else { return Self::of(own) };
+        let (y, x) = old.beats.iter().map(|b| (std::f64::consts::TAU * (b - at) / k).sin_cos()).fold((0.0, 0.0), |s, a| (s.0 + a.0, s.1 + a.1));
+        if y.hypot(x) < 0.9 * old.beats.len() as f64 { return Self::of(own); }
+        let aside = y.atan2(x) / std::f64::consts::TAU;
+        let at = if aside.abs() < 0.1 { at } else { at + aside * k };
+        let mut votes = [0; 4];
+        for (i, b) in old.beats.iter().enumerate() { votes[(i as i64 + old.first as i64 - 1 - ((b - at) / k).round() as i64).rem_euclid(4) as usize] += 1; }
+        let place = (0..4).max_by_key(|i| votes[*i]).unwrap_or(0);
+        Self::through(at, 60.0 / k, place as i64)
+    }
     pub fn grid(&self, seconds: f64) -> Grid {
         if !self.beats.is_empty() { return Grid::new(self.beats.clone(), self.first); }
         if self.bpm <= 0.0 { return Grid::default(); }

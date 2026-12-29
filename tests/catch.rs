@@ -745,3 +745,31 @@ fn every_correction_does_what_it_says() {
     for b in [0.0, -5.0, 1e9, f64::NAN] { assert!(steady.edited(&Edit::Bpm(b), 0.0, None).is_err()); }
     assert!(Grid::constant(250.0, 0.0, len).edited(&Edit::Double, 0.0, None).is_err());
 }
+
+#[test]
+fn an_uneven_grid_becomes_steady() {
+    let len = 200.0;
+    let own = Grid { first: 2, ..Grid::constant(130.0, 0.1, len) };
+    let k = 60.0 / 130.0;
+    let is = |g: &Slim, at: f64, one: i64| { let n = g.grid(len); let b = n.beat_at(at); assert!((n.bpm_at(9.0) - 130.0).abs() < 1e-6 && (b - b.round()).abs() < 1e-3 && n.is_downbeat(b.round() as i64 + one), "{g:?}"); };
+    let bent = |at: f64, by: f64, first: u8| Grid::new((0..400).map(|i| at + k * i as f64 + by * (i as f64 * 0.7).sin()).collect(), first);
+    // Nearly right, so the exact place is ours and the bar is the library's.
+    let old = bent(0.112, 0.012, 1);
+    assert!(old.line.is_none());
+    is(&Slim::steady(&old, &own), 0.1, 0);
+    // On the other half of the beat: the library says so clearly.
+    is(&Slim::steady(&bent(0.1 + k / 2.0, 0.012, 3), &own), 0.1 + k / 2.0, 2);
+    // At a tempo of its own, it has nothing to say about beats or bars.
+    let wild = Grid::new((0..300).map(|i| 0.2 + 0.52 * i as f64 + 0.03 * (i as f64).sin()).collect(), 1);
+    assert_eq!(Slim::steady(&wild, &own), Slim::of(&own));
+}
+#[test]
+fn a_resting_deck_follows_the_mouse() {
+    let mut t = Two::new();
+    give(&mut t, 0, 5, 128.0);
+    let v = t.0[0].decks[0].ver;
+    for i in 0..50 { t.1 += 0.016; t.0[0].input(Input::Seek(0, 10.0 + i as f64), t.1); }
+    t.settle();
+    for c in &t.0 { assert!(!c.decks[0].playing && (c.decks[0].pos - 59.0).abs() < 1e-9); }
+    assert!(t.0[0].decks[0].ver > v);
+}

@@ -1,5 +1,7 @@
 # Working on SpectreDeck
 
+What is planned for later is in [ROADMAP.md](ROADMAP.md).
+
 ## Build and test
 
 - Tests: `cargo test` (library, `catch` = taking over controls, `sync`, `session`, `together` = two copies playing together). No network, sound or controller needed.

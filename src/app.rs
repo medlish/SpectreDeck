@@ -109,12 +109,18 @@ pub struct Browser { list: Option<String>, track: String, folders: Vec<String>, 
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Settings { pub name: String, /** Your colour in a session. */ pub color: [u8; 3], pub audio: AudioCfg, pub library: String, /** Key of rekordbox's library, for builds without one. */ pub library_key: String, #[serde(deserialize_with = "known")] pub controls: Vec<Bind>, /** Measured wheel steps per turn, per controller. */ #[serde(deserialize_with = "or_default")] pub turns: HashMap<String, f64>, /** Only in files from before 0.8. */ #[serde(skip_serializing)] quant: Option<[bool; DECKS]>, #[serde(skip_serializing)] keylock: Option<[bool; DECKS]>, /** As you left it last time. */ #[serde(deserialize_with = "or_default")] pub booth: Booth, #[serde(deserialize_with = "or_default")] pub pads: Pads, #[serde(deserialize_with = "or_default")] pub browser: Browser, pub zoom: f32, /** Browser columns: preview (0 = automatic), title's share, BPM, key, time. */ #[serde(deserialize_with = "or_default")] pub cols: Cols, /** Ask the router to open a port. */ /** Use the MIDI assignments you changed in rekordbox. */ pub rb_midi: bool, /** Recordings: folder (empty = the usual one), and whether to wait for music. */ pub rec_dir: String, pub rec_wait: bool, /** Seconds of silence that end a recording (0 = never). */ pub rec_stop: u32, pub upnp: bool, /** Listen to an XDJ or CDJ over HID, and the deck it plays. */ pub player_hid: bool, #[serde(deserialize_with = "or_default")] pub player_decks: HashMap<String, usize>, pub jog_waves: bool, /** Draw them the way rekordbox does. */ pub jog_rb: bool, /** Found out by the test: what the display takes for each tempo range. */  /** Hot cues on a paused deck play only while held. */ pub gate: bool, /** Memory cues can't be called while playing. */ pub mem_lock: bool, /** Beats of the 4 BEAT button. */ pub loop_beats: f32, /** How keys are written. */ #[serde(deserialize_with = "or_default")] pub keys: Style, /** Tracks up to this many steps on the wheel from the master are marked; -1 marks none. */ pub key_steps: i32, /** The small waveform stands on its bottom line. */ pub half_wave: bool, pub fx_bar: bool, pub eggs: bool, /** Show the other DJ what you browse and listen to. */ pub share: bool, pub four_decks: bool, pub mixer: bool, pub ring: f64 }
+pub struct Settings { pub name: String, /** Your colour in a session. */ pub color: [u8; 3], pub audio: AudioCfg, pub library: String, /** Key of rekordbox's library, for builds without one. */ pub library_key: String, #[serde(deserialize_with = "known")] pub controls: Vec<Bind>, /** Measured wheel steps per turn, per controller. */ #[serde(deserialize_with = "or_default")] pub turns: HashMap<String, f64>, /** Only in files from before 0.8. */ #[serde(skip_serializing)] quant: Option<[bool; DECKS]>, #[serde(skip_serializing)] keylock: Option<[bool; DECKS]>, /** As you left it last time. */ #[serde(deserialize_with = "or_default")] pub booth: Booth, #[serde(deserialize_with = "or_default")] pub pads: Pads, #[serde(deserialize_with = "or_default")] pub browser: Browser, pub zoom: f32, /** Browser columns: preview (0 = automatic), title's share, BPM, key, time. */ #[serde(deserialize_with = "or_default")] pub cols: Cols, /** Ask the router to open a port. */ /** Use the MIDI assignments you changed in rekordbox. */ pub rb_midi: bool, /** Recordings: folder (empty = the usual one), and whether to wait for music. */ pub rec_dir: String, pub rec_wait: bool, /** Seconds of silence that end a recording (0 = never). */ pub rec_stop: u32, pub upnp: bool, /** Listen to an XDJ or CDJ over HID, and the deck it plays. */ pub player_hid: bool, #[serde(deserialize_with = "or_default")] pub player_decks: HashMap<String, usize>, pub jog_waves: bool, /** Draw them the way rekordbox does. */ pub jog_rb: bool, /** Found out by the test: what the display takes for each tempo range. */  /** Hot cues on a paused deck play only while held. */ pub gate: bool, /** Memory cues can't be called while playing. */ pub mem_lock: bool, /** Beats of the 4 BEAT button. */ pub loop_beats: f32, /** How keys are written. */ #[serde(deserialize_with = "or_default")] pub keys: Style, /** Tracks up to this many steps on the wheel from the master are marked; -1 marks none. */ pub key_steps: i32, /** One tempo per track, whatever its library says. */ pub steady: bool, /** Longer tracks (minutes) are not measured; 0 = no limit. */ pub measure_max: u32, /** Size of the whole interface; it never gets larger than the window allows. */ pub ui_zoom: f32, /** Height of the big waveforms, against the usual one. */ pub wave_size: f32, /** Width of the playlists. */ pub tree_width: f32, /** The small waveform stands on its bottom line. */ pub half_wave: bool, pub fx_bar: bool, pub eggs: bool, /** Show the other DJ what you browse and listen to. */ pub share: bool, pub four_decks: bool, pub mixer: bool, pub ring: f64 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { name: std::env::var("USERNAME").unwrap_or_else(|_| "DJ".into()), color: PALETTE[0], audio: AudioCfg::default(), turns: HashMap::new(), library: String::new(), library_key: String::new(), controls: vec![], quant: None, keylock: None, booth: Booth::default(), pads: Pads::default(), browser: Browser::default(), zoom: 9.0, cols: Cols::default(), rb_midi: true, rec_dir: String::new(), rec_wait: true, rec_stop: 30, upnp: true, player_hid: false, player_decks: HashMap::new(), jog_waves: true, jog_rb: true,  gate: true, mem_lock: true, loop_beats: 4.0, keys: Style::Library, key_steps: 1, half_wave: true, fx_bar: true, eggs: true, share: true, four_decks: false, mixer: true, ring: 1.0 }
+        Self { name: std::env::var("USERNAME").unwrap_or_else(|_| "DJ".into()), color: PALETTE[0], audio: AudioCfg::default(), turns: HashMap::new(), library: String::new(), library_key: String::new(), controls: vec![], quant: None, keylock: None, booth: Booth::default(), pads: Pads::default(), browser: Browser::default(), zoom: 9.0, cols: Cols::default(), rb_midi: true, rec_dir: String::new(), rec_wait: true, rec_stop: 30, upnp: true, player_hid: false, player_decks: HashMap::new(), jog_waves: true, jog_rb: true,  gate: true, mem_lock: true, loop_beats: 4.0, keys: Style::Library, key_steps: 1, steady: true, measure_max: 30, ui_zoom: 1.0, wave_size: 1.0, tree_width: 240.0, half_wave: true, fx_bar: true, eggs: true, share: true, four_decks: false, mixer: true, ring: 1.0 }
     }
 }
+/// The least room that all controls need, in points.
+const ROOM: [f32; 2] = [1180.0, 720.0];
+const UI_ZOOM: (f32, f32) = (0.7, 3.0);
+/// Narrowest and widest the playlists can be.
+const TREE: (f32, f32) = (130.0, 480.0);
+
 fn settings_path() -> Option<PathBuf> { settings_in(NAME) }
 fn settings_in(folder: &str) -> Option<PathBuf> { std::env::var_os("APPDATA").or_else(|| std::env::var_os("XDG_CONFIG_HOME")).map(|p| PathBuf::from(p).join(folder).join("settings.json")) }
 impl Settings {
@@ -124,6 +130,8 @@ impl Settings {
         if let Some(q) = s.quant.take() { s.booth.quant = q; }
         if let Some(k) = s.keylock.take() { s.booth.keylock = k; }
         s.booth = s.booth.sane();
+        for (x, lo, hi) in [(&mut s.ui_zoom, UI_ZOOM.0, UI_ZOOM.1), (&mut s.wave_size, 0.2, 5.0)] { *x = if x.is_finite() { x.clamp(lo, hi) } else { 1.0 }; }
+        s.tree_width = if s.tree_width.is_finite() { s.tree_width.clamp(TREE.0, TREE.1) } else { 240.0 };
         s.zoom = if s.zoom.is_finite() { s.zoom.clamp(1.5, 60.0) } else { 9.0 };
         s
     }
@@ -173,7 +181,7 @@ pub struct App {
     /// Which library row a loaded track came from, for its artwork.
     row_of: HashMap<u64, String>, loading_row: [Option<(u64, String)>; DECKS],
     overview: [(u64, Vec<[u8; 4]>, Option<TextureHandle>); DECKS],
-    /** The pads show the beat grid's controls instead. */ grid_tab: [bool; DECKS], tap: [Tap; DECKS], /** When corrected beat grids were last written down. */ kept: Instant,
+    /** The pads show the beat grid's controls instead. */ grid_tab: [bool; DECKS], /** The interface's size as it is, and while the slider is held. */ zoomed: f32, zooming: Option<f32>, /** Where a playing deck will jump when the mouse lets go of its small waveform. */ aim: [Option<f64>; DECKS], tap: [Tap; DECKS], /** When corrected beat grids were last written down. */ kept: Instant,
     defaults_in: bool, began: Instant, /** When something to remember last changed. */ unsaved: Option<Instant>,
     /// A surprise playing on a deck, and its pictures.
     egg: [Option<(Egg, Instant)>; DECKS], film: Vec<(Egg, Vec<TextureHandle>)>,
@@ -234,6 +242,8 @@ impl App {
         let _ = node.cmd.send(Cmd::Gate(set.gate));
         let _ = node.cmd.send(Cmd::MemLock(set.mem_lock));
         let _ = node.cmd.send(Cmd::AutoLoop(set.loop_beats));
+        crate::analysis::STEADY.store(set.steady, std::sync::atomic::Ordering::Relaxed);
+        crate::analysis::LIMIT.store(set.measure_max, std::sync::atomic::Ordering::Relaxed);
         node.midi.lock().camelot = set.keys != Style::Musical;
         node.midi.lock().set_pads(&set.pads);
         node.midi.lock().decks = set.player_decks.iter().filter(|x| *x.1 < DECKS || *x.1 == midi::BY_CHANNEL).map(|x| (x.0.clone(), *x.1)).collect();
@@ -244,7 +254,7 @@ impl App {
         let mut a = Self {
             node, set, files: Files::start(), lib: None, marks: HashMap::new(), lib_error: String::new(), tree: vec![], open_list: None, rows: vec![], search: String::new(), shown: vec![], sel: 0, scroll_to: false,
             in_tree: false, open_folders: HashSet::new(), tree_sel: 0, tree_scroll: false, sort: (Column::List, true), wide: false, thumbs: Thumbs::new(&cc.egui_ctx),
-            row_of: HashMap::new(), loading_row: Default::default(), overview: Default::default(), grid_tab: [false; DECKS], tap: Default::default(), kept: Instant::now(), defaults_in: false, began: Instant::now(), unsaved: None, mute: false, pressed_load: None, egg: [None; DECKS], film: vec![],
+            row_of: HashMap::new(), loading_row: Default::default(), overview: Default::default(), grid_tab: [false; DECKS], zoomed: 1.0, zooming: None, aim: [None; DECKS], tap: Default::default(), kept: Instant::now(), defaults_in: false, began: Instant::now(), unsaved: None, mute: false, pressed_load: None, egg: [None; DECKS], film: vec![],
             code: String::new(), joining: false, notice: None, saved: None, show_settings: args.settings, devices: audio::devices(), drag: None, drops: vec![], stopping: false, closing: false, sure: false, grab: None, learn: 0, tab: 0, scrolled: [(0.0, 300.0); 2], copied: None, zoom: 0.0, shown_decks: [0, 1], told: None, had_cue: [false; DECKS + 1], gaps: (0, Instant::now()), warned: None, example: args.example.then(Instant::now), args,
         };
         (a.zoom, a.wide) = (a.set.zoom, a.set.browser.wide);
@@ -505,7 +515,7 @@ impl App {
         }
     }
     /// Tempos we measured, for tracks whose library has none.
-    fn own_tempos(&mut self) { for r in self.rows.iter_mut().filter(|r| r.bpm <= 0.0) { if let Some(b) = crate::analysis::bpm(&r.path) { r.bpm = b; } } }
+    fn own_tempos(&mut self) { for r in self.rows.iter_mut().filter(|r| r.bpm <= 0.0 && crate::analysis::wanted(r.length as f64)) { if let Some(b) = crate::analysis::bpm(&r.path) { r.bpm = b; } } }
     fn thumb(&mut self, r: &Row) { let l = &self.lib; self.thumbs.get(&r.id, || match l { Some(l) => l.thumb(r), None => (crate::thumbs::WaveSrc::None, None) }); }
     /// Everything that helps to find a sound problem from afar. No names, codes or titles.
     fn report(&self, v: &View) -> String {
@@ -977,6 +987,7 @@ fn big_wave(ui: &mut Ui, r: Rect, v: &View, d: usize, now: f64, span: f64) {
 impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.set.save(); crate::analysis::save(); self.node.close(); crate::log::note("Closed"); crate::log::flush(); }
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.fit_zoom(ctx);
         while let Ok(e) = self.node.ui.try_recv() {
             match e {
                 UiEvent::Browse(n) => self.browse(n),
@@ -1054,7 +1065,13 @@ impl eframe::App for App {
             let full = ui.available_rect_before_wrap();
             let four = self.set.four_decks;
             let rows = if four { DECKS } else { 2 };
-            let wh = (full.height() * if four { 0.082 } else { 0.125 }).clamp(50.0, if four { 92.0 } else { 140.0 }).round();
+            // VIEW shrinks the decks to give the browser room.
+            let dh = if self.wide { 124.0 } else { 336.0 };
+            let fx = if self.set.fx_bar && !self.wide { 33.0 } else { 0.0 };
+            let usual = (full.height() * if four { 0.082 } else { 0.125 }).clamp(50.0, if four { 92.0 } else { 140.0 });
+            // Some rows of the browser always stay.
+            let most = ((full.height() - dh - fx - 130.0) / rows as f32 - 1.0).max(usual.min(50.0));
+            let wh = (usual * self.set.wave_size).clamp(26.0, most).round();
             let mut y = full.top() + 1.0;
             self.drops.clear();
             for d in 0..rows {
@@ -1084,9 +1101,15 @@ impl eframe::App for App {
                 let r = Rect::from_min_size(pos2(full.right() - 24.0, full.top() + 5.0 + i as f32 * 21.0), vec2(20.0, 19.0));
                 if key(ui, r, s, 15.0, None, true).on_hover_text("Zoom the waveforms (SHIFT + browse knob)").clicked() { self.zoom = (self.zoom * k).clamp(1.5, 60.0); }
             }
+            // The lower edge of the waveforms: what they give up goes to the browser.
+            let edge = ui.interact(Rect::from_min_max(pos2(full.left(), y - 5.0), pos2(full.right(), y + 3.0)), ui.id().with("wave height"), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
+            let on = edge.hovered() || edge.dragged();
+            if on { ui.painter().line_segment([pos2(full.left(), y - 1.0), pos2(full.right(), y - 1.0)], stroke(2.0, INK)); }
+            if let (true, Some(p)) = (edge.dragged(), edge.interact_pointer_pos()) { self.set.wave_size = (((p.y - full.top()) / rows as f32 - 1.0).clamp(26.0, most) / usual).clamp(0.2, 5.0); }
+            if edge.double_clicked() { self.set.wave_size = 1.0; }
+            if edge.drag_stopped() || edge.double_clicked() { self.set.save(); }
+            edge.on_hover_text("Drag to change the height of the waveforms, double-click to reset");
             if self.set.fx_bar && !self.wide { let b = Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), 32.0)); self.fx_bar(ui, b, &v); y += 33.0; }
-            // VIEW shrinks the decks to give the browser room.
-            let dh = if self.wide { 124.0 } else { 336.0 };
             let mw = if !self.set.mixer || self.wide { 0.0 } else if four { 440.0 } else { 252.0 };
             let side = ((full.width() - mw - if mw > 0.0 { 2.0 } else { 1.0 }) / 2.0).floor();
             let left = Rect::from_min_size(pos2(full.left(), y), vec2(side, dh));
@@ -1225,19 +1248,27 @@ impl App {
             self.art(ui, art, tex.as_ref());
             let bpm = v.bpm[d].map_or("–".into(), |b| format!("{b:.2}"));
             let b = label(ui, r.right_top() + vec2(0.0, -4.0), Align2::RIGHT_TOP, bpm, bold(28.0), if on { INK } else { Color32::from_gray(0x5A) });
-            if on { label(ui, pos2(r.right(), r.top() + hh + 1.0), Align2::RIGHT_BOTTOM, format!("{:+.2}%", (s.tempo - 1.0) * 100.0), text(13.5), if s.synced && leader != d { SYNC } else { MUTED }); }
-            let mut end = b.left().min(r.right() - 62.0) - 12.0;
-            if s.key != 0 && on { let k = label(ui, pos2(end, r.top() + 23.0), Align2::RIGHT_TOP, format!("{:+}", s.key), text(13.5), CUE); let _ = k; }
-            if let Some(t) = track.filter(|t| !t.meta.key.is_empty()) {
-                label(ui, pos2(end, r.top() - 1.0), Align2::RIGHT_TOP, keys::text(&t.meta.key, self.set.keys, s.key as i32), bold(17.0), Color32::from_rgb(0x7F, 0xD6, 0x8A));
-                end -= 36.0;
+            // Below the key and the tempo as they are now: how the track is by itself.
+            let low = r.top() + hh + 1.0;
+            let mut end = b.left().min(r.right() - 62.0);
+            if let Some(t) = track {
+                let p = label(ui, pos2(r.right(), low), Align2::RIGHT_BOTTOM, format!("{:+.2}%", (s.tempo - 1.0) * 100.0), text(13.5), if s.synced && leader != d { SYNC } else { MUTED });
+                let own = if t.meta.grid.is_empty() { t.meta.bpm } else { t.meta.grid.bpm_at(pos) };
+                if own > 0.0 { end = end.min(label(ui, pos2(p.left() - 7.0, low), Align2::RIGHT_BOTTOM, format!("{own:.2}"), text(13.5), MUTED).left()); }
+                end -= 12.0;
+                if !t.meta.key.is_empty() {
+                    let k = label(ui, pos2(end, r.top() - 1.0), Align2::RIGHT_TOP, keys::text(&t.meta.key, self.set.keys, s.key as i32), bold(17.0), Color32::from_rgb(0x7F, 0xD6, 0x8A));
+                    let mut own = label(ui, pos2(end, low), Align2::RIGHT_BOTTOM, keys::text(&t.meta.key, self.set.keys, 0), text(13.5), MUTED);
+                    if s.key != 0 { own = label(ui, pos2(own.left() - 5.0, low), Align2::RIGHT_BOTTOM, format!("{:+}", s.key), text(13.5), CUE); }
+                    end = k.left().min(own.left()) - 10.0;
+                }
             }
             let tx = art.right() + 8.0;
             let title = track.map_or(if v.loading[d] { "Loading…" } else if s.track != 0 { "Waiting for the track" } else { "No track loaded" }.to_string(), |t| t.meta.title.clone());
             cell(ui, tx, r.top() + 10.0, end - tx, &title, bold(17.0), if on { INK } else { MUTED });
-            cell(ui, tx, r.top() + 31.0, end - tx + 30.0, track.map_or("", |t| &t.meta.artist), text(14.0), MUTED);
+            cell(ui, tx, r.top() + 31.0, end - tx, track.map_or("", |t| &t.meta.artist), text(14.0), MUTED);
 
-            // Whole track: click to jump.
+            // Whole track: click or drag to jump.
             let o = Rect::from_min_size(pos2(r.left(), r.top() + hh + 5.0), vec2(r.width(), 46.0));
             ui.painter().rect_filled(o, 0.0, WELL);
             let ty = o.bottom() + 9.0;
@@ -1265,8 +1296,25 @@ impl App {
                 }
                 triangle(ui.painter(), pos2(at(s.cue), o.bottom() - 6.0), 6.0, true, CUE);
                 ui.painter().line_segment([pos2(x, o.top()), pos2(x, o.bottom())], stroke(2.0, INK));
-                let resp = ui.interact(o, ui.id().with("seek"), Sense::click());
-                if let (true, Some(p)) = (resp.clicked(), resp.interact_pointer_pos()) { let _ = self.node.input.send(Input::Seek(d, ((p.x - o.left()) / o.width()) as f64 * len)); }
+                // Dragging takes a paused deck along. A playing one goes on, and jumps
+                // once, when the mouse lets go: anything else would be heard as stutter.
+                let resp = ui.interact(o, ui.id().with("seek"), Sense::click_and_drag());
+                let place = resp.interact_pointer_pos().map(|p| (((p.x - o.left()) / o.width()) as f64).clamp(0.0, 1.0) * len);
+                let away = resp.interact_pointer_pos().map_or(false, |p| (p.y - o.center().y).abs() > 70.0);
+                let mut go = place.filter(|_| resp.clicked());
+                if resp.dragged_by(PointerButton::Primary) {
+                    if s.playing { self.aim[d] = place.filter(|_| !away); } else { self.aim[d] = None; if resp.drag_delta().x != 0.0 { go = place; } }
+                } else { let aim = self.aim[d].take(); if resp.drag_stopped() { go = aim; } }
+                if let Some(t) = go { let _ = self.node.input.send(Input::Seek(d, t)); }
+                if let Some(t) = self.aim[d] {
+                    let x = at(t);
+                    ui.painter().line_segment([pos2(x, o.top()), pos2(x, o.bottom())], stroke(2.0, CUE));
+                    let g = ui.painter().layout_no_wrap(clock_text(t), bold(13.5), Color32::BLACK);
+                    let left = if x + g.size().x + 10.0 > o.right() { x - g.size().x - 8.0 } else { x };
+                    let tag = Rect::from_min_size(pos2(left, o.bottom() - 17.0), vec2(g.size().x + 8.0, 17.0));
+                    ui.painter().rect_filled(tag, 0.0, CUE);
+                    ui.painter().galley(pos2(tag.left() + 4.0, tag.center().y - g.size().y / 2.0), g, Color32::BLACK);
+                }
                 let left = (len - pos) / s.tempo.max(0.01);
                 label(ui, pos2(r.left(), ty), Align2::LEFT_CENTER, clock_text(pos), text(13.5), MUTED);
                 let blink = left < 30.0 && s.playing && (now * 2.0).rem_euclid(1.0) < 0.5;
@@ -1417,6 +1465,21 @@ impl App {
                 if on && pressed(ui, &p) { self.act(a); }
             }
         });
+    }
+
+    /// The largest size at which the window still has room for everything.
+    fn most_zoom(ctx: &Context) -> f32 {
+        let w = ctx.content_rect().size() * ctx.zoom_factor();
+        (w.x / ROOM[0]).min(w.y / ROOM[1]).clamp(UI_ZOOM.0, UI_ZOOM.1)
+    }
+    fn fit_zoom(&mut self, ctx: &Context) {
+        let now = ctx.zoom_factor();
+        // Ctrl with + − 0 changes it as well.
+        if (now - self.zoomed).abs() > 0.001 { self.set.ui_zoom = now.clamp(UI_ZOOM.0, UI_ZOOM.1); self.unsaved = Some(Instant::now()); }
+        // A window made smaller than it can be, at the edge of the screen for
+        // instance, is no reason to shrink what you left at its usual size.
+        let z = self.set.ui_zoom.min(Self::most_zoom(ctx).max(1.0));
+        if (now - z).abs() > 0.004 { ctx.set_zoom_factor(z); self.zoomed = z; } else { self.zoomed = now; }
     }
 
     /// The beat grid's controls, in place of the pads.
@@ -1663,7 +1726,7 @@ impl App {
             });
             return;
         }
-        let tw = 240.0;
+        let tw = self.set.tree_width.round();
         let tree = Rect::from_min_size(full.min, vec2(tw, full.height()));
         ui.painter().rect_filled(tree, 0.0, Color32::from_rgb(0x15, 0x15, 0x15));
         let branches = self.branches();
@@ -1697,6 +1760,13 @@ impl App {
             });
             self.scrolled[0] = (out.state.offset.y, out.inner_rect.height());
         });
+        let edge = ui.interact(Rect::from_min_max(pos2(tree.right() - 4.0, full.top()), pos2(tree.right() + 4.0, full.bottom())), ui.id().with("tree width"), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeHorizontal);
+        let wide = edge.hovered() || edge.dragged();
+        if let (true, Some(p)) = (edge.dragged(), edge.interact_pointer_pos()) { self.set.tree_width = (p.x - full.left()).clamp(TREE.0, TREE.1); }
+        if edge.double_clicked() { self.set.tree_width = 240.0; }
+        if edge.drag_stopped() || edge.double_clicked() { self.set.save(); }
+        edge.on_hover_text("Drag to change the width of the playlists, double-click to reset");
+        if wide { ui.painter().line_segment([tree.right_top(), tree.right_bottom()], stroke(2.0, INK)); }
         if let Some(i) = click { self.tree_sel = i; self.in_tree = true; self.enter(); }
 
         let area = Rect::from_min_max(pos2(tree.right() + 1.0, full.top()), full.max);
@@ -1990,14 +2060,14 @@ impl App {
         let mut open = self.show_settings;
         // The wheels turn nothing while they are measured, so that must end with the page.
         if !open || self.tab != 1 { let mut m = self.node.midi.lock(); if m.counting.is_some() { m.counting = None; } }
-        let (mut save, mut close) = (false, false);
+        let (mut save, mut close, mut reopen) = (false, false, false);
         Window::new(RichText::new("Preferences").font(bold(16.0))).open(&mut open).collapsible(false).resizable(false).default_pos(pos2(ctx.content_rect().center().x - 330.0, 90.0)).show(ctx, |ui| {
             ui.set_width(660.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(118.0);
                     ui.set_min_height(330.0);
-                    for (i, n) in ["Audio", "Controller", "Deck", "View", "General", "Recording"].into_iter().enumerate() {
+                    for (i, n) in [(0, "Audio"), (1, "Controller"), (2, "Deck"), (6, "Analysis"), (3, "View"), (4, "General"), (5, "Recording")] {
                         if ui.add_sized([118.0, 27.0], Button::selectable(self.tab == i, n)).clicked() { self.tab = i; }
                     }
                 });
@@ -2194,6 +2264,24 @@ impl App {
                 ui.end_row();
                     }
                     3 => {
+                ui.label("Interface size");
+                ui.vertical(|ui| {
+                    ui.set_width(390.0);
+                    let most = (Self::most_zoom(ui.ctx()).max(1.0) * 100.0).floor();
+                    let mut z = (self.zooming.unwrap_or(self.set.ui_zoom) * 100.0).round().min(most);
+                    ui.spacing_mut().slider_width = 230.0;
+                    let r = ui.horizontal(|ui| {
+                        let r = ui.add(Slider::new(&mut z, UI_ZOOM.0 * 100.0..=most).integer().suffix(" %"));
+                        if ui.button("Reset").clicked() { self.set.ui_zoom = 1.0; save = true; }
+                        r
+                    }).inner;
+                    // The slider would run away from under the mouse, so it counts when let go.
+                    if r.dragged() { self.zooming = Some(z / 100.0); }
+                    else if self.zooming.take().is_some() || r.changed() { self.set.ui_zoom = z / 100.0; save = true; }
+                    ui.label(RichText::new(format!("Also Ctrl with + and −, and Ctrl 0 to reset. This window has room for up to {most:.0} %.")).color(MUTED));
+                    ui.label(RichText::new("Drag the lower edge of the big waveforms, or the line beside the playlists, to give one part more room.").color(MUTED));
+                });
+                ui.end_row();
                 ui.label("Small waveform");
                 ui.horizontal(|ui| for (n, h) in [("Half", true), ("Full", false)] { if ui.selectable_value(&mut self.set.half_wave, h, n).clicked() { save = true; } });
                 ui.end_row();
@@ -2215,6 +2303,31 @@ impl App {
                 ui.end_row();
                 ui.label("Mixer");
                 if ui.checkbox(&mut self.set.mixer, "Show the mixer").changed() { save = true; }
+                ui.end_row();
+                    }
+                    6 => {
+                ui.label("Tempo");
+                ui.vertical(|ui| {
+                    ui.set_width(390.0);
+                    let mut new = false;
+                    new |= ui.radio_value(&mut self.set.steady, true, "Steady: one BPM for the whole track").changed();
+                    new |= ui.radio_value(&mut self.set.steady, false, "Dynamic: the BPM may change, if the library says so").changed();
+                    if new { crate::analysis::STEADY.store(self.set.steady, std::sync::atomic::Ordering::Relaxed); save = true; reopen = true; }
+                    ui.add_space(4.0);
+                    ui.add(Label::new(RichText::new("Steady suits nearly all club music. rekordbox and VirtualDJ can analyse a track so that its BPM changes from beat to beat; SpectreDeck then measures one BPM itself. Choose Dynamic for music played by hand, such as old disco and funk.").color(MUTED)).wrap());
+                    ui.add_space(4.0);
+                    ui.add(Label::new(RichText::new("Counts for tracks you load from now on. In a session, the setting of the DJ who loads the track counts for both.").color(MUTED)).wrap());
+                });
+                ui.end_row();
+                ui.label("Long tracks");
+                ui.vertical(|ui| {
+                    ui.set_width(390.0);
+                    ui.label("Don't analyse tracks longer than");
+                    ui.horizontal(|ui| for (n, m) in [("10 min", 10), ("15", 15), ("20", 20), ("30", 30), ("60", 60), ("No limit", 0)] {
+                        if ui.selectable_value(&mut self.set.measure_max, m, n).changed() { crate::analysis::LIMIT.store(m, std::sync::atomic::Ordering::Relaxed); save = true; reopen = true; }
+                    });
+                    ui.add(Label::new(RichText::new("For recorded sets. They still play, with their waveform on the deck, but get no BPM and no beat grid from SpectreDeck. What your library knows about them is used, and TAP under GRID works.").color(MUTED)).wrap());
+                });
                 ui.end_row();
                     }
                     5 => {
@@ -2319,6 +2432,8 @@ impl App {
         });
         self.show_settings = open && !close;
         if save { self.set.save(); }
+        // The list shows the tempos that the decks will.
+        if reopen && self.lib.is_some() { self.thumbs.forget(); self.open_library(); self.resume(); }
     }
 
     fn test_hooks(&mut self, v: &View, st: &net::Status) {
@@ -2347,7 +2462,7 @@ pub fn run(args: Args) -> eframe::Result {
     crate::log::note(format!("{NAME} {VERSION}, {} {}, {} processors", std::env::consts::OS, std::env::consts::ARCH, std::thread::available_parallelism().map_or(0, |n| n.get())));
     #[cfg(windows)]
     crate::log::note(crate::asio::windows());
-    let vp = ViewportBuilder::default().with_title(format!("{NAME} {VERSION}")).with_inner_size([1360.0, 860.0]).with_min_inner_size([1180.0, 720.0]).with_maximized(!args.window)
+    let vp = ViewportBuilder::default().with_title(format!("{NAME} {VERSION}")).with_inner_size([1360.0, 860.0]).with_min_inner_size(ROOM).with_maximized(!args.window)
         .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default());
     // The screen waits for vsync; sound and controls run on their own threads.
     eframe::run_native(NAME, eframe::NativeOptions { viewport: vp, ..Default::default() }, Box::new(|cc| Ok(Box::new(App::new(cc, args)))))

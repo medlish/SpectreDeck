@@ -129,7 +129,10 @@ const MEM_RGB: [u8; 3] = [255, 59, 48];
 impl Song {
     fn row(&self, path: &str) -> Row {
         let title = if self.title.trim().is_empty() { stem(path) } else { self.title.clone() };
-        Row { id: path.into(), title, artist: self.artist.clone(), key: self.key.clone(), bpm: self.bpm, length: self.length as i64, path: path.into(), anlz: String::new(), image: String::new() }
+        // The average of a wild grid is nobody's tempo. If tracks are to have one, it is
+        // measured like that of a track without any.
+        let bpm = if crate::analysis::STEADY.load(std::sync::atomic::Ordering::Relaxed) && crate::analysis::wanted(self.length) && self.grid_raw.is_some() && self.grid().map_or(false, |g| g.line.is_none()) { 0.0 } else { self.bpm };
+        Row { id: path.into(), title, artist: self.artist.clone(), key: self.key.clone(), bpm, length: self.length as i64, path: path.into(), anlz: String::new(), image: String::new() }
     }
     /// The beatgrid VirtualDJ stored: a full variable grid when it analysed one,
     /// else a steady grid from the BPM anchored at the stored phase. None when the
@@ -222,7 +225,7 @@ impl Source for Vdj {
     fn thumb(&self, row: &Row) -> (crate::thumbs::WaveSrc, Option<PathBuf>) {
         // VirtualDJ ships no waveform we read, so the browser thumbnail comes from the
         // audio, like a dropped file. Artwork likewise isn't a file we can point at.
-        (crate::thumbs::WaveSrc::Audio(PathBuf::from(&row.path)), None)
+        (crate::thumbs::WaveSrc::Audio(PathBuf::from(&row.path), row.length), None)
     }
 }
 

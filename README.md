@@ -9,6 +9,8 @@ New here? The [guide](GUIDE.md) covers setting up, opening and joining a session
 - Two DJs, four shared decks, one shared mixer. Each DJ plays on their own controller and hears the full mix at home. No audio is streamed: both computers play the same files in step.
 - Reads your rekordbox 6 or 7 library: playlists, beat grids, hot cues, memory cues, waveforms and artwork. It never writes to it.
 - Measures tempo and beat grid itself for tracks without one, such as files dropped onto a deck or not yet analysed in VirtualDJ.
+- One steady BPM per track, also where VirtualDJ or rekordbox let it wander (can be switched off).
+- The whole interface can be zoomed, and the waveforms and playlists resized.
 - Beat grids and tempos can be corrected on the deck, also while playing, for both DJs at once.
 - Sync, quantize, Master Tempo, key shift, loops, beat jump, instant doubles, 14 Beat FX and 6 Sound Color FX.
 - Track preview in the headphones, separate headphone cue for each DJ.

@@ -12,21 +12,24 @@ pub struct Thumb { pub wave: Vec<[u8; 4]>, pub art: Option<TextureHandle> }
 /// Where a browser row's little waveform comes from. rekordbox ships one in its
 /// `.EXT` analysis file; other sources (VirtualDJ, dropped files) have none, so we
 /// read the audio and make it ourselves.
-pub enum WaveSrc { None, Ext(PathBuf), Audio(PathBuf) }
+pub enum WaveSrc { None, Ext(PathBuf), /** With the length in seconds, 0 if unknown. */ Audio(PathBuf, i64) }
 type Job = (String, WaveSrc, Option<PathBuf>);
 
 /// A thumbnail waveform straight from the audio; tempo and beat grid are measured on
 /// the way and kept (see `analysis`). Heavier than reading rekordbox's,
 /// so it is size-capped and only ever runs on this background thread, for rows the
 /// browser actually shows.
-fn audio_wave(p: &Path) -> Vec<[u8; 4]> {
+fn audio_wave(p: &Path, seconds: f64) -> Vec<[u8; 4]> {
     if let Some(f) = crate::analysis::known(p) { return f.wave(); }
     let big = std::fs::metadata(p).map_or(true, |m| !m.is_file() || m.len() > 100 * 1024 * 1024);
-    if big { return vec![]; }
+    // A recorded set would take long and much memory, only for a small picture.
+    if big || !crate::analysis::wanted(seconds) { return vec![]; }
     let Ok(bytes) = std::fs::read(p) else { return vec![] };
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // One odd file must not end the thread that makes all the others.
-    let made = std::panic::catch_unwind(|| crate::decode::decode(bytes.into(), &ext).map(|(audio, rate)| crate::analysis::of(p, &audio, rate).wave()));
+    let made = std::panic::catch_unwind(|| crate::decode::decode(bytes.into(), &ext).map(|(audio, rate)| {
+        if crate::analysis::wanted(audio.len() as f64 / 2.0 / rate) { crate::analysis::of(p, &audio, rate).wave() } else { shrink(&crate::decode::waveform(&audio, rate), COLS) }
+    }));
     made.ok().and_then(|r| r.ok()).unwrap_or_default()
 }
 type Done = (String, Vec<[u8; 4]>, Option<ColorImage>);
@@ -43,6 +46,8 @@ pub fn shrink(w: &[[u8; 4]], n: usize) -> Vec<[u8; 4]> {
 }
 
 impl Thumbs {
+    /// Ask anew for everything, as the settings have changed.
+    pub fn forget(&mut self) { self.have.clear(); }
     pub fn new(ctx: &Context) -> Self {
         let (ask, jobs) = unbounded::<Job>();
         let (tx, done) = unbounded();
@@ -50,7 +55,7 @@ impl Thumbs {
         let _ = std::thread::Builder::new().name("thumbs".into()).spawn(move || while let Ok((id, src, art)) = jobs.recv() {
             let wave = match src {
                 WaveSrc::Ext(p) => std::fs::read(p.with_extension("EXT")).ok().and_then(|b| anlz::wave_columns(&b)).map(|c| shrink(&c.into_iter().map(anlz::column).collect::<Vec<_>>(), COLS)).unwrap_or_default(),
-                WaveSrc::Audio(p) => audio_wave(&p),
+                WaveSrc::Audio(p, s) => audio_wave(&p, s as f64),
                 WaveSrc::None => vec![],
             };
             let art = art.and_then(|p| std::fs::read(p).ok()).filter(|b| b.len() < 20_000_000).and_then(|b| image::load_from_memory(&b).ok()).map(|i| {

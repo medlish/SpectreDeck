@@ -6,6 +6,16 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet}, io::Write, path::{Path, PathBuf}};
 
+/// Every track gets one tempo from start to end, also where its library lets it
+/// change from beat to beat. A setting.
+pub static STEADY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Longer tracks (in minutes) are not measured by themselves: they are recorded
+/// sets, which have no one tempo. 0 = no limit. A setting.
+pub static LIMIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(30);
+/// Whether a track of this length is measured. An unknown length (0) is.
+pub fn wanted(seconds: f64) -> bool { let m = LIMIT.load(std::sync::atomic::Ordering::Relaxed); m == 0 || seconds <= m as f64 * 60.0 }
+
 /// Raised when the measuring gets better: older results are then made anew.
 const VERSION: u8 = 1;
 
