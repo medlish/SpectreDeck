@@ -194,6 +194,112 @@ impl Grid {
     pub fn is_downbeat(&self, i: i64) -> bool { (i + self.first as i64 - 1).rem_euclid(4) == 0 }
 }
 
+/// A beat grid in few words, for our files and for the other DJ: tempo, the first
+/// beat after the start of the track and its place in the bar (1 to 4). Only an
+/// uneven grid lists its beats.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Slim { pub bpm: f64, pub at: f64, pub first: u8, #[serde(default)] pub beats: Vec<f64> }
+
+/// A correction of a beat grid by hand. `Beat`, `One` and `Fit` go by the playhead.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    /// Later (or earlier) by so many seconds.
+    Move(f64),
+    /// By half a beat: from the off-beat onto the beat.
+    Half,
+    /// The nearest beat comes here.
+    Beat,
+    /// The nearest beat is the first of its bar.
+    One,
+    /// Twice or half the tempo.
+    Double, Halve,
+    /// Another tempo. The beat last put in place by hand stays, or else the first one.
+    Bpm(f64),
+    /// The tempo at which that beat stays and the nearest one comes here.
+    Fit,
+    /// A whole new grid.
+    Set(Slim),
+    /// Back to the grid the track came with.
+    Reset,
+}
+
+impl Slim {
+    pub const BPM: std::ops::RangeInclusive<f64> = 20.0..=400.0;
+    pub fn of(g: &Grid) -> Self {
+        if g.is_empty() { return Self::default(); }
+        if let Some((a, k)) = g.line { return Self::through(a, 60.0 / k, g.first as i64 - 1); }
+        let n = g.beats.len() - 1;
+        Self { bpm: 60.0 * n as f64 / (g.beats[n] - g.beats[0]).max(1e-3), at: g.beats[0], first: g.first, beats: g.beats.clone() }
+    }
+    /// A steady grid with a beat at `t`, which is number `place` of its bar (0 = the one).
+    fn through(t: f64, bpm: f64, place: i64) -> Self {
+        // Back from beat lengths, 140 would come out as 139.99999999999997.
+        let round = (bpm * 1e6).round() / 1e6;
+        let bpm = if (round - bpm).abs() < 1e-9 { round } else { bpm };
+        let k = 60.0 / bpm;
+        // A beat at the very start stays there, whatever the last digit says.
+        let n = (t / k + 1e-6).floor();
+        Self { bpm, at: (t - n * k).max(0.0), first: (place - n as i64).rem_euclid(4) as u8 + 1, beats: vec![] }
+    }
+    pub fn grid(&self, seconds: f64) -> Grid {
+        if !self.beats.is_empty() { return Grid::new(self.beats.clone(), self.first); }
+        if self.bpm <= 0.0 { return Grid::default(); }
+        Grid { first: self.first, ..Grid::constant(self.bpm, self.at, seconds) }
+    }
+    /// From a file or from the other DJ: only what a grid can be.
+    pub fn is_sane(&self) -> bool {
+        if self.bpm == 0.0 { return self.beats.is_empty(); }
+        Self::BPM.contains(&self.bpm) && (1..=4).contains(&self.first) && self.at.is_finite()
+            && if self.beats.is_empty() { (0.0..=3.01).contains(&self.at) } else { (2..=50_000).contains(&self.beats.len()) && self.beats.iter().all(|b| b.is_finite()) && self.beats.windows(2).all(|w| w[1] > w[0] + 0.01) }
+    }
+}
+
+impl Grid {
+    /// The number of the beat last put in place by hand, or of the first one.
+    fn held(&self, by_hand: Option<f64>) -> i64 { by_hand.map_or(0, |t| self.beat_at(t).round() as i64) }
+    /// This grid after a correction. `here` is the playhead, `by_hand` the place of
+    /// the beat last set. The error is meant to be read by the user.
+    pub fn edited(&self, e: &Edit, here: f64, by_hand: Option<f64>) -> Result<Slim, &'static str> {
+        let place = |i: i64| (i + self.first as i64 - 1).rem_euclid(4);
+        let slim = match (e, self.is_empty()) {
+            (Edit::Set(s), _) => s.clone(),
+            (Edit::Bpm(b), true) => Slim::through(here, *b, 0),
+            (_, true) => return Err("This track has no beat grid yet. Enter its BPM or tap it first."),
+            (Edit::Move(x), _) => self.moved(*x),
+            (Edit::Half, _) => self.moved(30.0 / self.bpm_at(here)),
+            (Edit::Beat, _) => self.moved(here - self.time_of(self.beat_at(here).round())),
+            (Edit::One, _) => { let i = self.beat_at(here).round() as i64; Slim::of(&Grid { first: (-i).rem_euclid(4) as u8 + 1, ..self.clone() }) }
+            (Edit::Double | Edit::Halve, _) => {
+                // The one nearest to the playhead stays a one.
+                let near = self.beat_at(here).round() as i64;
+                let one = near - place(near);
+                let two = *e == Edit::Double;
+                if self.line.is_some() { Slim::through(self.time_of(one as f64), self.bpm_at(here) * if two { 2.0 } else { 0.5 }, 0) }
+                else if two {
+                    let beats: Vec<f64> = self.beats.windows(2).flat_map(|w| [w[0], (w[0] + w[1]) / 2.0]).chain(self.beats.last().copied()).collect();
+                    Slim::of(&Grid::new(beats, (-2 * one).rem_euclid(4) as u8 + 1))
+                } else {
+                    let skip = one.rem_euclid(2);
+                    let beats: Vec<f64> = self.beats.iter().skip(skip as usize).step_by(2).copied().collect();
+                    Slim::of(&Grid::new(beats, (-(one - skip) / 2).rem_euclid(4) as u8 + 1))
+                }
+            }
+            (Edit::Bpm(b), _) => { let i = self.held(by_hand); Slim::through(self.time_of(i as f64), *b, place(i)) }
+            (Edit::Fit, _) => {
+                let i = self.held(by_hand);
+                let (from, n) = (self.time_of(i as f64), self.beat_at(here).round() - i as f64);
+                if n.abs() < 16.0 { return Err("FIT needs some distance: put a beat in place with BEAT, go at least 16 beats further, and press FIT with the playhead on a beat."); }
+                Slim::through(from, 60.0 * n / (here - from), place(i))
+            }
+            (Edit::Reset, _) => Slim::of(self),
+        };
+        if slim.is_sane() && slim.bpm > 0.0 { Ok(slim) } else { Err("The tempo has to be between 20 and 400 BPM.") }
+    }
+    fn moved(&self, x: f64) -> Slim {
+        Slim::of(&Grid { beats: self.beats.iter().map(|b| b + x).collect(), first: self.first, line: self.line.map(|(a, k)| (a + x, k)) })
+    }
+}
+
 /// Travels to the other DJ together with the file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TrackMeta {
@@ -206,6 +312,8 @@ pub struct TrackMeta {
     pub rgb: Vec<u16>, pub rgb_off: f64,
     /// Artwork as a small JPEG, at most `ART_MAX` bytes.
     pub art: Vec<u8>,
+    /// The grid the track came with, if `grid` was corrected by hand.
+    pub base: Option<Slim>,
 }
 /// What fits into one upload to a jog display.
 pub const ART_MAX: usize = 119 + 254 * 122;
@@ -221,21 +329,26 @@ pub struct Track {
     pub id: u64,
     pub meta: TrackMeta,
     pub rate: f64,
-    /// Interleaved stereo.
-    pub audio: Vec<f32>,
+    /// Interleaved stereo. Shared, like all that is large, so that a correction of
+    /// the beat grid makes a new track at no cost.
+    pub audio: Arc<Vec<f32>>,
     /// Colour and height (r, g, b, h), `WAVE_HZ` columns per second.
-    pub wave: Vec<[u8; 4]>,
+    pub wave: Arc<Vec<[u8; 4]>>,
     pub wave_off: f64,
     /// Where drums and other sharp sounds begin, in seconds.
-    pub onsets: Vec<f64>,
+    pub onsets: Arc<Vec<f64>>,
     pub first_sound: f64,
     /// The big waveform: r, g, b, peak and loudness, `FINE_HZ` columns per
     /// second, then half as many on every further level.
-    pub fine: Vec<Vec<[u8; 5]>>,
+    pub fine: Arc<Vec<Vec<[u8; 5]>>>,
 }
 pub const WAVE_HZ: f64 = 150.0;
 pub const FINE_HZ: f64 = 600.0;
 impl Track {
     pub fn len_s(&self) -> f64 { self.audio.len() as f64 / 2.0 / self.rate }
+    /// The same track with another beat grid.
+    pub fn regrid(&self, grid: &Slim, base: Option<Slim>) -> Track {
+        Track { meta: TrackMeta { grid: grid.grid(self.len_s()), base, ..self.meta.clone() }, audio: self.audio.clone(), wave: self.wave.clone(), onsets: self.onsets.clone(), fine: self.fine.clone(), ..*self }
+    }
 }
 pub type TrackRef = Arc<Track>;

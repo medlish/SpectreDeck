@@ -289,9 +289,15 @@ fn rb_state(d: usize, s: &DeckState, t: &Track, bpm: Option<f64>, now: f64, mast
 fn rb_empty(d: usize) -> Report { let mut p = report(d, 0x21); p[4] = 0x20; p[5] = 1; p[8] = 0x80; p[9] = 0x10; p }
 
 #[derive(Default)]
-struct Deck { id: u64, wave: Vec<u16>, /** The waveform without loop marks, and the loop marked now. */ plain: Vec<u16>, looped: Option<(f64, f64)>, ready: bool, queue: VecDeque<Report>, sent: Option<Instant>, trickle: Option<Instant>, last: f64, /** A surprise is loaded, or shown until then. */ fun: Option<Fun> }
+struct Deck { id: u64, /** The beat grid on the display, and a newer one with the time it came. */ grid: [f64; 5], newer: Option<([f64; 5], Instant)>, wave: Vec<u16>, /** The waveform without loop marks, and the loop marked now. */ plain: Vec<u16>, looped: Option<(f64, f64)>, ready: bool, queue: VecDeque<Report>, sent: Option<Instant>, trickle: Option<Instant>, last: f64, /** A surprise is loaded, or shown until then. */ fun: Option<Fun> }
 #[derive(Clone, Copy, PartialEq)]
 enum Fun { Loading, Until(Instant) }
+
+/// Tells one beat grid from another, quickly enough to ask a thousand times a second.
+fn mark(g: &Grid) -> [f64; 5] { [g.line.map_or(0.0, |l| l.0), g.line.map_or(0.0, |l| l.1), g.first as f64, g.beats.len() as f64, g.beats.first().copied().unwrap_or(0.0)] }
+/// After a correction of the beat grid the track is sent again, once the grid has
+/// been left alone for this long.
+const SETTLED: Duration = Duration::from_millis(700);
 
 /// Reports per second while a track is loaded, about.
 const UPLOAD: f64 = 750.0;
@@ -364,8 +370,12 @@ impl Painter {
         for d in 0..DECKS {
             let k = &mut self.decks[d];
             let id = v.tracks[d].as_ref().map_or(0, |t| t.id);
+            let grid = v.tracks[d].as_ref().map_or([0.0; 5], |t| mark(&t.meta.grid));
+            if id == k.id && grid != k.grid {
+                match k.newer { Some((g, at)) if g == grid => if t.duration_since(at) >= SETTLED && k.fun.is_none() { k.id = 0; }, _ => k.newer = Some((grid, t)) }
+            } else { k.newer = None; }
             if id != k.id {
-                *k = Deck { id, ..Default::default() };
+                *k = Deck { id, grid, ..Default::default() };
                 if let Some(t) = &v.tracks[d] {
                     k.wave = if self.rb { shape(t, 400_000, Lines::Wide) } else { wave(t) };
                     k.plain = k.wave.clone();
@@ -488,8 +498,8 @@ pub fn start(_: Arc<Link>, _: Arc<Mutex<View>>, _: Arc<Clock>) {}
 mod tests {
     use super::*;
     fn track() -> TrackRef {
-        let w = (0..150 * 60).map(|i| [255, 0, 0, (i % 255) as u8]).collect();
-        Arc::new(Track { id: 9, meta: TrackMeta { key: "8A".into(), grid: Grid::constant(120.0, 0.5, 60.0), art: vec![7; 1000], ..Default::default() }, rate: 1000.0, audio: vec![0.0; 120_000], wave: w, wave_off: 0.0, onsets: vec![], first_sound: 0.0, fine: vec![] })
+        let w: Vec<[u8; 4]> = (0..150 * 60).map(|i| [255, 0, 0, (i % 255) as u8]).collect();
+        Arc::new(Track { id: 9, meta: TrackMeta { key: "8A".into(), grid: Grid::constant(120.0, 0.5, 60.0), art: vec![7; 1000], ..Default::default() }, rate: 1000.0, audio: vec![0.0; 120_000].into(), wave: w.into(), wave_off: 0.0, onsets: Default::default(), first_sound: 0.0, fine: Default::default() })
     }
     #[test]
     fn waveform_carries_the_beats() {
@@ -603,7 +613,7 @@ mod tests {
             0x00, 0x30, 0, 0, 0, 0, 0, 0x02, 0, 0, 0x01, 0x00, 0x85, 0x0d, 0, 0u8];
         let g = Grid::constant(124.0, 0.002, 158.8);
         let key = (1..=12).flat_map(|n| [format!("{n}A"), format!("{n}B")]).find(|k| crate::midi::key_number(k) == 5).unwrap();
-        let t = Track { audio: vec![0.0; 158_818 * 2], meta: TrackMeta { key, grid: g, ..Default::default() }, ..Arc::try_unwrap(track()).ok().unwrap() };
+        let t = Track { audio: vec![0.0; 158_818 * 2].into(), meta: TrackMeta { key, grid: g, ..Default::default() }, ..Arc::try_unwrap(track()).ok().unwrap() };
         let s = DeckState { track: 9, pos: 0.0022, cue: 0.0022, playing: true, tempo: 1.0003, range: 0.10, keylock: true, ..Default::default() };
         let mut p = rb_state(0, &s, &t, Some(124.03), 0.0, false);
         p[4] |= 8; // The coloured ring was on.
@@ -650,7 +660,7 @@ mod tests {
     }
     #[test]
     fn beat_lines_stand_out_of_the_loudest_music() {
-        let t = Track { wave: vec![[255, 200, 100, 255]; 9000], ..Arc::try_unwrap(track()).ok().unwrap() };
+        let t = Track { wave: vec![[255, 200, 100, 255]; 9000].into(), ..Arc::try_unwrap(track()).ok().unwrap() };
         let w = shape(&t, 400_000, Lines::Wide);
         // Without the first beat, which the start of the track cuts in half.
         // Whatever columns the unit picks, up to every seventh: each beat has its line, and dark beside it.

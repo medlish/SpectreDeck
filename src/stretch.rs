@@ -75,7 +75,11 @@ impl Maker {
         self.active = false;
         EngineMsg::Tape(d, c, self.lost.clone())
     }
-    pub fn track(&mut self, t: Option<TrackRef>) { self.track = t; self.active = false; }
+    pub fn track(&mut self, t: Option<TrackRef>) {
+        // With only its beat grid corrected, the sound stays the same.
+        if !matches!((&t, &self.track), (Some(a), Some(b)) if std::sync::Arc::ptr_eq(&a.audio, &b.audio)) { self.active = false; }
+        self.track = t;
+    }
     pub fn state(&mut self, s: DeckState) {
         let o = std::mem::replace(&mut self.st, s);
         if !self.active { return; }
@@ -213,7 +217,7 @@ mod tests {
     impl Booth {
         fn new(audio: Vec<f32>, st: DeckState) -> Self {
             let onsets = crate::decode::onsets(&audio, SR);
-            let t = Arc::new(Track { id: 7, meta: Default::default(), rate: SR, audio, wave: vec![], wave_off: 0.0, onsets, first_sound: 0.0, fine: vec![] });
+            let t = Arc::new(Track { id: 7, meta: Default::default(), rate: SR, audio: audio.into(), wave: Default::default(), wave_off: 0.0, onsets: onsets.into(), first_sound: 0.0, fine: Default::default() });
             let (mut e, mut m) = (Engine::new(SR), Maker::new(Arc::new(Sinc::new())));
             e.apply(m.connect(0));
             e.apply(EngineMsg::Track(0, Some(t.clone()))); m.track(Some(t));
@@ -396,7 +400,7 @@ mod tests {
         let mut e = Engine::new(SR);
         for m in st.connect() { e.apply(m); }
         let audio: Vec<f32> = beat(30);
-        let t = Arc::new(Track { id: 7, meta: Default::default(), rate: SR, onsets: crate::decode::onsets(&audio, SR), audio, wave: vec![], wave_off: 0.0, first_sound: 0.0, fine: vec![] });
+        let t = Arc::new(Track { id: 7, meta: Default::default(), rate: SR, onsets: crate::decode::onsets(&audio, SR).into(), audio: audio.into(), wave: Default::default(), wave_off: 0.0, first_sound: 0.0, fine: Default::default() });
         for d in 0..DECKS { let m = EngineMsg::Track(d, Some(t.clone())); st.tell(&m); e.apply(m); }
         let (mut on, mut all, mut next, mut worst) = (0u32, 0u32, 0.0, 0f64);
         let begin = clock.session();

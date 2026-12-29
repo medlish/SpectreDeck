@@ -55,7 +55,7 @@ fn both_grab_the_same_fader() {
         }
     }
 }
-fn tr(id: u64, bpm: f64) -> TrackRef { std::sync::Arc::new(Track { id, meta: TrackMeta { bpm, grid: Grid::constant(bpm, 0.0, 300.0), ..Default::default() }, rate: 100.0, audio: vec![0.0; 60000], wave: vec![], wave_off: 0.0, onsets: vec![], first_sound: 0.0, fine: vec![] }) }
+fn tr(id: u64, bpm: f64) -> TrackRef { std::sync::Arc::new(Track { id, meta: TrackMeta { bpm, grid: Grid::constant(bpm, 0.0, 300.0), ..Default::default() }, rate: 100.0, audio: vec![0.0; 60000].into(), wave: Default::default(), wave_off: 0.0, onsets: Default::default(), first_sound: 0.0, fine: Default::default() }) }
 
 #[test]
 fn taking_over_a_deck() {
@@ -231,7 +231,7 @@ fn gate_and_key_sync() {
     t.act(0, Action::HotCue(0, 12), 1.0); t.act(0, Action::HotCue(0, 12), 0.0);
     assert!(t.0[1].decks[0].playing, "without gate it plays on");
     // Master in A minor (8A), the other in B flat minor (3A): one semitone down fits.
-    let with = |id, key: &str| { let t = tr(id, 128.0); let mut m = t.meta.clone(); m.key = key.into(); std::sync::Arc::new(Track { id, meta: m, rate: t.rate, audio: t.audio.clone(), wave: vec![], wave_off: 0.0, onsets: vec![], first_sound: 0.0, fine: vec![] }) };
+    let with = |id, key: &str| { let t = tr(id, 128.0); let mut m = t.meta.clone(); m.key = key.into(); std::sync::Arc::new(Track { id, meta: m, rate: t.rate, audio: t.audio.clone(), wave: Default::default(), wave_off: 0.0, onsets: Default::default(), first_sound: 0.0, fine: Default::default() }) };
     for (d, id, k) in [(0, 91, "8A"), (1, 92, "3A")] { t.0[0].input(Input::Loaded(d, with(id, k)), t.1); t.settle(); }
     t.act(0, Action::Leader(0), 1.0);
     t.act(0, Action::KeySync(1), 1.0);
@@ -622,4 +622,126 @@ fn a_players_wheel_speed_moves_the_record() {
     let a = (pos(&t), t.1); t.act(0, Action::Needle(0), 0.01); assert!((pos(&t) - a.0 - (t.1 - a.1)).abs() < 1e-6, "not while playing");
     t.act(0, Action::Play(0), 1.0); t.act(0, Action::Needle(0), 0.5);
     let len = t.0[0].tracks[0].as_ref().unwrap().len_s(); assert!((pos(&t) - len * 0.5).abs() < 0.6, "{} of {len}", pos(&t));
+}
+
+// --- Correcting beat grids by hand.
+fn grid(c: &Core, d: usize) -> &Grid { &c.tracks[d].as_ref().unwrap().meta.grid }
+/// Both of them have track `id` at `bpm` on deck `d`, as after a transfer.
+fn give(t: &mut Two, d: usize, id: u64, bpm: f64) {
+    t.1 += 0.01;
+    t.0[0].input(Input::Loaded(d, tr(id, bpm)), t.1); t.settle();
+    if t.0[1].tracks[d].is_none() { t.0[1].input(Input::Arrived(tr(id, bpm)), t.1); }
+    t.settle();
+}
+fn edit(t: &mut Two, dj: usize, d: usize, e: Edit) { t.1 += 0.01; let id = t.0[dj].decks[d].track; t.0[dj].input(Input::Grid(d, id, e), t.1); t.settle(); }
+
+#[test]
+fn a_corrected_grid_is_the_same_for_both() {
+    let mut t = Two::new();
+    give(&mut t, 0, 5, 128.0);
+    edit(&mut t, 0, 0, Edit::Move(0.010));
+    edit(&mut t, 1, 0, Edit::Half);
+    edit(&mut t, 1, 0, Edit::Bpm(127.5));
+    assert_eq!(grid(&t.0[0], 0), grid(&t.0[1], 0));
+    assert!((grid(&t.0[0], 0).bpm_at(9.0) - 127.5).abs() < 1e-6);
+    // Either of them can put it back.
+    edit(&mut t, 0, 0, Edit::Reset);
+    for c in &t.0 { assert!((grid(c, 0).bpm_at(9.0) - 128.0).abs() < 1e-6 && (grid(c, 0).time_of(0.0)).abs() < 1e-6); assert!(c.tracks[0].as_ref().unwrap().meta.base.is_none()); }
+    // Corrected while the file is still on its way.
+    t.1 += 0.01;
+    t.0[0].input(Input::Loaded(1, tr(6, 100.0)), t.1); t.settle();
+    edit(&mut t, 0, 1, Edit::Double);
+    t.0[1].input(Input::Arrived(tr(6, 100.0)), t.1); t.settle();
+    assert_eq!(grid(&t.0[0], 1), grid(&t.0[1], 1));
+    assert!((grid(&t.0[1], 1).bpm_at(9.0) - 200.0).abs() < 1e-6);
+}
+#[test]
+fn a_track_known_from_before_gets_the_grid_of_the_session() {
+    // Ben has the track on his computer from playing alone, with a grid of his own.
+    let mut t = Two([Core::new(1), Core::new(2)], 1.0);
+    t.0[1].input(Input::Loaded(0, tr(5, 128.0)), 1.0);
+    for _ in 0..9 { t.0[1].input(Input::Grid(0, 5, Edit::Move(0.02)), 1.0); }
+    t.0[0].input(Input::Loaded(0, tr(5, 130.0)), 1.0);
+    t.0[0].input(Input::Connected { host: true }, 1.0);
+    t.0[1].input(Input::Connected { host: false }, 1.0);
+    t.settle();
+    assert_eq!(grid(&t.0[0], 0), grid(&t.0[1], 0));
+    assert!((grid(&t.0[1], 0).bpm_at(1.0) - 130.0).abs() < 1e-6);
+    // And the other way round, later in the session.
+    t.0[0].input(Input::Loaded(1, tr(7, 90.0)), t.1); t.0[1].input(Input::Arrived(tr(7, 90.0)), t.1); t.settle();
+    t.1 += 0.01; t.0[1].input(Input::Loaded(2, tr(7, 91.0)), t.1); t.settle();
+    for c in &t.0 { for d in [1, 2] { assert!((grid(c, d).bpm_at(1.0) - 91.0).abs() < 1e-6); } }
+    // The deck that had it before keeps its own copy of the sound, or it would be heard.
+    assert!(!std::sync::Arc::ptr_eq(&t.0[1].tracks[1].as_ref().unwrap().audio, &t.0[1].tracks[2].as_ref().unwrap().audio));
+}
+#[test]
+fn correcting_never_makes_the_crowd_hear_a_jump() {
+    let mut t = Two::new();
+    give(&mut t, 0, 5, 128.0); give(&mut t, 1, 6, 126.0);
+    t.act(0, Action::Play(0), 1.0);
+    t.act(0, Action::Leader(0), 1.0);
+    t.act(0, Action::Sync(1), 1.0);
+    t.act(0, Action::Play(1), 1.0);
+    let off = |t: &Two| { let c = &t.0[0]; let b = |d: usize| grid(c, d).beat_at(c.decks[d].pos_at(t.1)); let x = (b(1) - b(0)).rem_euclid(1.0); x.min(1.0 - x) };
+    assert!(off(&t) < 0.01);
+    // Both faders up: sound, tempo and place stay exactly as they were.
+    for d in 0..2 { t.act(0, Action::Mix(mix_id(d, Param::Fader)), 1.0); }
+    let before = t.0[0].decks;
+    for e in [Edit::Half, Edit::Move(0.03), Edit::Double] { for d in [1, 0] { edit(&mut t, 0, d, e.clone()); } }
+    edit(&mut t, 0, 1, Edit::Move(0.05));
+    for d in 0..2 { let (a, b) = (before[d], t.0[0].decks[d]); assert_eq!((a.ver, a.pos, a.rate), (b.ver, b.pos, b.rate), "deck {d}"); }
+    assert!(off(&t) > 0.05);
+    // Fader down, still in the headphones: it goes along at once.
+    t.act(0, Action::Mix(mix_id(1, Param::Fader)), 0.0);
+    edit(&mut t, 0, 1, Edit::Move(0.02));
+    assert!(off(&t) < 0.01, "{}", off(&t));
+    assert_eq!(t.0[0].decks[1], t.0[1].decks[1]);
+}
+#[test]
+fn every_correction_does_what_it_says() {
+    let len = 300.0;
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let on = |g: &Grid, t: f64| { let b = g.beat_at(t); near(b, b.round()) };
+    let one = |g: &Grid, t: f64| on(g, t) && g.is_downbeat(g.beat_at(t).round() as i64);
+    let steady = Grid { first: 3, ..Grid::constant(120.0, 0.2, len) };
+    // A drummer: a little faster and slower.
+    let mut b = vec![0.3]; for i in 0..500 { b.push(b[i] + 0.5 + 0.02 * (i as f64 / 9.0).sin()); }
+    let live = Grid::new(b.clone(), 2);
+    assert!(steady.line.is_some() && live.line.is_none());
+    for g in [&steady, &live] {
+        let e = |e: Edit, here: f64| { let s = g.edited(&e, here, None).unwrap(); let n = s.grid(len); assert_eq!(Slim::of(&n).beats.is_empty(), s.beats.is_empty()); n };
+        // Through our own short form and back, nothing moves.
+        let same = Slim::of(g).grid(len);
+        for t in [1.0, 77.7, 200.0] { assert!(near((same.beat_at(t) - g.beat_at(t)).fract(), 0.0) || near((same.beat_at(t) - g.beat_at(t)).fract().abs(), 1.0)); }
+        let k = g.beat_at(100.0).round();
+        let (t0, mid) = (g.time_of(k), g.time_of(k + 0.5));
+        assert!(on(&e(Edit::Move(0.007), 9.0), t0 + 0.007));
+        assert!(on(&e(Edit::Beat, t0 + 0.06), t0 + 0.06) && on(&e(Edit::Beat, t0 - 0.06), t0 - 0.06));
+        for i in 0..4 { let t = g.time_of(k + i as f64); let n = e(Edit::One, t + 0.05); assert!(one(&n, t) && !one(&n, g.time_of(k + i as f64 + 1.0))); }
+        let half = e(Edit::Half, t0); let x = half.beat_at(mid); assert!((x - x.round()).abs() < 0.03);
+        let two = e(Edit::Double, t0); assert!(on(&two, t0) && on(&two, mid));
+        let slow = e(Edit::Halve, t0);
+        assert!((two.bpm_at(100.0) / g.bpm_at(100.0) - 2.0).abs() < 0.05 && (slow.bpm_at(100.0) / g.bpm_at(100.0) - 0.5).abs() < 0.05);
+        // The one stays a one.
+        let o = (0..4).map(|i| g.time_of(k - i as f64)).find(|t| one(g, *t)).unwrap();
+        assert!(one(&two, o) && one(&slow, o));
+    }
+    // Beats stay in the bar where they were, and the held one stays in place.
+    let n = steady.edited(&Edit::Bpm(121.0), 50.0, None).unwrap().grid(len);
+    assert!(on(&n, 0.2) && near(n.bpm_at(9.0), 121.0) && n.is_downbeat(n.beat_at(0.2).round() as i64) == steady.is_downbeat(0));
+    let n = steady.edited(&Edit::Bpm(121.0), 50.0, Some(100.2)).unwrap().grid(len);
+    assert!(on(&n, 100.2));
+    // The track is really at 120.3, and its first beat is right.
+    let real = |i: f64| 0.2 + i * 60.0 / 120.3;
+    let n = steady.edited(&Edit::Fit, real(80.0), Some(0.2)).unwrap().grid(len);
+    assert!(near(n.bpm_at(1.0), 120.3) && on(&n, real(400.0)));
+    assert!(steady.edited(&Edit::Fit, 1.0, Some(0.2)).is_err(), "too close to tell");
+    // From nothing: a tempo is enough.
+    let none = Grid::default();
+    assert!(none.edited(&Edit::Half, 0.0, None).is_err());
+    let n = none.edited(&Edit::Bpm(140.0), 7.3, None).unwrap().grid(len);
+    assert!(one(&n, 7.3) && near(n.bpm_at(0.0), 140.0));
+    // Nothing impossible comes out.
+    for b in [0.0, -5.0, 1e9, f64::NAN] { assert!(steady.edited(&Edit::Bpm(b), 0.0, None).is_err()); }
+    assert!(Grid::constant(250.0, 0.0, len).edited(&Edit::Double, 0.0, None).is_err());
 }

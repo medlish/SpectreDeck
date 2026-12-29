@@ -52,14 +52,22 @@ const FAST: f64 = 200.0;
 
 /// The beat grid, or `None` for a track without a beat to speak of.
 pub fn find(e: &Envelope) -> Option<Grid> {
-    let len = e.bands[0].len() as f64 * e.hop;
-    if len < 8.0 { return None; }
+    let (few, wide) = tapping(e)?;
+    at(e, settle(&few, wide, coarse(&few, wide)?))
+}
+
+/// The beat grid nearest to a tempo that someone tapped.
+pub fn near(e: &Envelope, tapped: f64) -> Option<Grid> {
+    let (few, wide) = tapping(e)?;
+    at(e, exact(&few, wide, tapped, 0.03))
+}
+
+/// All attacks in one line, in steps of 10 ms: they do for the tempo.
+fn tapping(e: &Envelope) -> Option<(Vec<f32>, f64)> {
+    if e.bands[0].len() as f64 * e.hop < 8.0 { return None; }
     let all: Vec<f32> = level((0..e.bands[0].len()).map(|i| e.bands[0][i] * 1.5 + e.bands[1][i] + e.bands[2][i] * 0.7).collect());
-    // For the tempo, steps of 10 ms do, and are four times as quick.
     let q = (0.010 / e.hop).round().max(1.0) as usize;
-    let (few, wide) = (all.chunks(q).map(|c| c.iter().sum()).collect::<Vec<f32>>(), e.hop * q as f64);
-    let bpm = settle(&few, wide, coarse(&few, wide)?);
-    at(e, bpm)
+    Some((all.chunks(q).map(|c| c.iter().sum()).collect(), e.hop * q as f64))
 }
 
 /// The beat grid where the tempo is known already.
@@ -103,11 +111,11 @@ fn usual(bpm: f64) -> f64 { let x = (bpm / 135.0).log2() / 0.7; (-0.5 * x * x).e
 /// Dotted and three-against-four rhythms can pass for the beat. The real one is
 /// where the attacks of the whole track fall on top of each other.
 fn settle(v: &[f32], hop: f64, rough: f64) -> f64 {
-    let first = exact(v, hop, rough);
+    let first = exact(v, hop, rough, 0.008);
     let (mut best, mut top) = (first, stacked(v, hop, first) * 1.25);
     for k in [2.0 / 3.0, 0.75, 4.0 / 3.0, 1.5] {
         if !(SLOW..=FAST).contains(&(rough * k)) { continue; }
-        let b = exact(v, hop, rough * k);
+        let b = exact(v, hop, rough * k, 0.008);
         let s = stacked(v, hop, b);
         // Slower ones come first, and win where one is the double of the other.
         if s > top { (best, top) = (b, s * 1.1); }
@@ -139,12 +147,12 @@ fn pulse(v: &[f32], hop: f64, bpm: f64) -> f64 {
     }).sum()
 }
 
-/// The exact tempo near a rough one. Most music is made at a whole number, so
+/// The exact tempo near a rough one, at most this share off. Most music is made at a whole number, so
 /// that is taken where the track fits it about as well.
-fn exact(v: &[f32], hop: f64, rough: f64) -> f64 {
+fn exact(v: &[f32], hop: f64, rough: f64, by: f64) -> f64 {
     let turn = 60.0 / (v.len() as f64 * hop) * 0.12;
     let (mut best, mut top) = (rough, 0.0);
-    let n = (rough * 0.008 / turn).ceil() as i32;
+    let n = (rough * by / turn).ceil() as i32;
     for i in -n..=n { let b = rough + i as f64 * turn; let p = pulse(v, hop, b); if p > top { (best, top) = (b, p); } }
     let mut d = turn / 2.0;
     while d > 0.0005 { for b in [best - d, best + d] { let p = pulse(v, hop, b); if p > top { (best, top) = (b, p); } } d /= 2.0; }
@@ -238,5 +246,11 @@ pub mod tests {
         assert!(at(&Envelope::of(&vec![0.0; 44100 * 120], 44100.0), 0.0).is_none());
         // Just long enough, and at rates nobody uses.
         for n in [8, 9, 12, 25, 27, 30] { let a = loop_at(128.0, 0.0, n as f64); let _ = find(&Envelope::of(&a, 44100.0)); let _ = find(&Envelope::of(&a, 8000.0)); let _ = at(&Envelope::of(&a, 192_000.0), 20.0); }
+    }
+    #[test]
+    fn tapping_leads_to_the_exact_tempo() {
+        let e = Envelope::of(&loop_at(90.0, 0.4, 120.0), 44100.0);
+        // On its own it takes this one for 180. A few uneven taps settle that.
+        for tapped in [88.0, 90.4, 92.0] { let g = near(&e, tapped).unwrap(); assert!((g.bpm_at(9.0) - 90.0).abs() < 0.02, "{tapped}"); let b = g.beat_at(0.4); assert!((b - b.round()).abs() < 0.02); }
     }
 }

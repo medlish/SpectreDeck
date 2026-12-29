@@ -170,6 +170,12 @@ impl Brain {
                 Out::LoadSelected(d) => { let _ = self.ui.send(UiEvent::Load(d)); }
                 Out::Layer(d) => { let _ = self.ui.send(UiEvent::Layer(d)); }
                 Out::Egg(d, e) => { let _ = self.ui.send(UiEvent::Egg(d, e)); }
+                Out::Fixed(t) => {
+                    // So that the other DJ gets it this way, should they still need the file.
+                    let mut files = self.files.lock();
+                    let path = files.get_mut(&t.id).map(|(p, m)| { (m.grid, m.base) = (t.meta.grid.clone(), t.meta.base.clone()); p.to_string_lossy().into_owned() });
+                    crate::analysis::fix(t.id, &path.unwrap_or_default(), &t.meta.title, t.meta.base.as_ref().map(|_| crate::model::Slim::of(&t.meta.grid)));
+                }
                 Out::Notice(s) => { let _ = self.ui.send(UiEvent::Notice(s)); }
             }
         }

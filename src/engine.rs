@@ -338,8 +338,10 @@ impl Engine {
             EngineMsg::Track(d, t) => {
                 let k = &mut self.decks[d];
                 let hit = matches!(&t, Some(x) if x.id == k.cur.st.track);
+                // Only the beat grid was corrected: the sound goes on untouched.
+                let same = matches!((&t, &k.cur.track), (Some(a), Some(b)) if std::sync::Arc::ptr_eq(&a.audio, &b.audio));
                 let old = std::mem::replace(&mut k.loaded, t);
-                if hit {
+                if hit && same { k.cur.track = k.loaded.clone(); } else if hit {
                     k.cur.track = k.loaded.clone();
                     k.fade = 0.0;
                     k.old = Some(Voice::new(DeckState::default(), None));
@@ -612,8 +614,8 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     fn sine(hz: f64) -> TrackRef {
-        let audio = (0..96000).flat_map(|i| { let s = ((i as f64 * hz * std::f64::consts::TAU / 48000.0).sin() * 0.5) as f32; [s, s] }).collect();
-        Arc::new(Track { id: 7, meta: Default::default(), rate: 48000.0, audio, wave: vec![], wave_off: 0.0, onsets: vec![], first_sound: 0.0, fine: vec![] })
+        let audio: Vec<f32> = (0..96000).flat_map(|i| { let s = ((i as f64 * hz * std::f64::consts::TAU / 48000.0).sin() * 0.5) as f32; [s, s] }).collect();
+        Arc::new(Track { id: 7, meta: Default::default(), rate: 48000.0, audio: audio.into(), wave: Default::default(), wave_off: 0.0, onsets: Default::default(), first_sound: 0.0, fine: Default::default() })
     }
     fn setup(hz: f64) -> Engine {
         let mut e = Engine::new(48000.0);
@@ -718,8 +720,8 @@ mod tests {
         (z.len() - 1) as f64 * 48000.0 / (z[z.len() - 1] - z[0])
     }
     fn long_sine(f: f64) -> TrackRef {
-        let audio = (0..48000 * 20).flat_map(|i| { let s = ((i as f64 * f * std::f64::consts::TAU / 48000.0).sin() * 0.4) as f32; [s, s] }).collect();
-        Arc::new(Track { id: 7, meta: Default::default(), rate: 48000.0, audio, wave: vec![], wave_off: 0.0, onsets: vec![], first_sound: 0.0, fine: vec![] })
+        let audio: Vec<f32> = (0..48000 * 20).flat_map(|i| { let s = ((i as f64 * f * std::f64::consts::TAU / 48000.0).sin() * 0.4) as f32; [s, s] }).collect();
+        Arc::new(Track { id: 7, meta: Default::default(), rate: 48000.0, audio: audio.into(), wave: Default::default(), wave_off: 0.0, onsets: Default::default(), first_sound: 0.0, fine: Default::default() })
     }
     #[test]
     fn master_tempo_keeps_the_key() {
@@ -753,7 +755,7 @@ mod tests {
         }
         let onsets = crate::decode::onsets(&audio, 48000.0);
         assert!((58..=64).contains(&onsets.len()), "{}", onsets.len());
-        let t = Arc::new(Track { id: 7, meta: Default::default(), rate: 48000.0, audio, wave: vec![], wave_off: 0.0, onsets, first_sound: 0.0, fine: vec![] });
+        let t = Arc::new(Track { id: 7, meta: Default::default(), rate: 48000.0, audio: audio.into(), wave: Default::default(), wave_off: 0.0, onsets: onsets.into(), first_sound: 0.0, fine: Default::default() });
         for rate in [0.90, 0.92, 0.95, 0.98, 1.01, 1.03, 1.05, 1.08, 1.10, 1.16] {
             let x = play(t.clone(), DeckState { rate, tempo: rate, keylock: true, pos: 0.1, ..Default::default() }, 20.0);
             let (mut worst, mut n, mut i, mut extra) = (0f64, 0, 0, 0);
@@ -794,7 +796,7 @@ mod tests {
     fn headphones_keep_the_master_out() {
         let n = 48000 * 4;
         let audio: Vec<f32> = (0..n).flat_map(|i| [(i as f32 * 0.05).sin() * 0.5; 2]).collect();
-        let t = Arc::new(Track { id: 5, meta: Default::default(), rate: 48000.0, audio, wave: vec![], wave_off: 0.0, onsets: vec![], first_sound: 0.0, fine: vec![] });
+        let t = Arc::new(Track { id: 5, meta: Default::default(), rate: 48000.0, audio: audio.into(), wave: Default::default(), wave_off: 0.0, onsets: Default::default(), first_sound: 0.0, fine: Default::default() });
         let level = |l: Local| {
             let mut e = Engine::new(48000.0);
             e.apply(EngineMsg::Track(0, Some(t.clone())));
@@ -818,7 +820,7 @@ mod tests {
     #[test]
     fn effects_count_from_the_downbeat() {
         let grid = Grid { first: 3, ..Grid::constant(120.0, 0.1, 100.0) };
-        let t = Arc::new(Track { id: 5, meta: TrackMeta { grid: grid.clone(), ..Default::default() }, rate: 48000.0, audio: vec![0.0; 48000 * 2 * 60], wave: vec![], wave_off: 0.0, onsets: vec![], first_sound: 0.0, fine: vec![] });
+        let t = Arc::new(Track { id: 5, meta: TrackMeta { grid: grid.clone(), ..Default::default() }, rate: 48000.0, audio: vec![0.0; 48000 * 2 * 60].into(), wave: Default::default(), wave_off: 0.0, onsets: Default::default(), first_sound: 0.0, fine: Default::default() });
         let mut e = Engine::new(48000.0);
         e.apply(EngineMsg::Track(0, Some(t)));
         let mut b = vec![0f32; 480 * 2];
@@ -857,5 +859,25 @@ mod tests {
         // Below the top nothing changes at all.
         let mut l = Limiter::default();
         assert!((0..9999).all(|i| { let v = (i as f32 * 0.1).sin() * 0.97; l.run([v, -v], sr) == [v, -v] }));
+    }
+    #[test]
+    fn a_corrected_grid_is_not_heard() {
+        let run = |fix: bool| {
+            let mut e = Engine::new(48000.0);
+            let t = sine(200.0);
+            e.apply(EngineMsg::Track(0, Some(t.clone())));
+            e.apply(EngineMsg::Mix(mix_id(0, Param::Fader), 1.0));
+            e.apply(EngineMsg::Local(Local { master: 1.0, ..Default::default() }));
+            e.apply(EngineMsg::Deck(0, DeckState { track: 7, rate: 1.0, playing: true, ..Default::default() }));
+            let mut out = vec![];
+            for i in 0..200 {
+                if fix && i % 40 == 20 { e.apply(EngineMsg::Track(0, Some(Arc::new(t.regrid(&Slim { bpm: 100.0 + i as f64, at: 0.0, first: 1, beats: vec![] }, None))))); }
+                let mut b = [0f32; 256];
+                e.render(&mut b, 2, i as f64 * 128.0 / 48000.0, 1.0 / 48000.0);
+                out.extend(b);
+            }
+            out
+        };
+        assert!(run(true) == run(false));
     }
 }

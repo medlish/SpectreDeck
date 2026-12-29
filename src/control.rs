@@ -83,6 +83,8 @@ pub enum Input {
     Seek(usize, f64),
     Loaded(usize, TrackRef),
     LoadFailed(usize),
+    /// Corrects the beat grid of this deck's track, if it is still this one.
+    Grid(usize, u64, Edit),
     /// Instant doubles: the first deck gets the second one's track, at the same place.
     Double(usize, usize),
     /// A track that arrived from the other DJ.
@@ -103,6 +105,18 @@ pub enum Msg {
     Snapshot { decks: [DeckState; DECKS], mix: Vec<Reg> },
     /// What the sender browses and listens to.
     Look(crate::partner::Look),
+    /// The beat grid of a track, so that both of you have the same one.
+    Grid { track: u64, now: Regrid },
+}
+
+/// A track's beat grid as of a version. As with decks, the highest (version, author) wins.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Regrid {
+    pub ver: u64, pub peer: u8, pub grid: Slim,
+    /// The grid the track came with, if `grid` was corrected by hand.
+    pub base: Option<Slim>,
+    /// Corrected just now, so worth remembering.
+    pub fresh: bool,
 }
 
 pub enum Out {
@@ -118,6 +132,8 @@ pub enum Out {
     Enter, Back, View,
     Notice(String),
     Egg(usize, Egg),
+    /// A beat grid was corrected by hand (or, without one, put back).
+    Fixed(TrackRef),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -182,6 +198,10 @@ pub struct Core {
     pub hot: HashMap<u64, [Option<HotCue>; HOTS]>,
     /// Memory cues by track, as they are now.
     mem: HashMap<u64, std::sync::Arc<Vec<Mem>>>,
+    /// Beat grids as they are now, by track.
+    grids: HashMap<u64, Regrid>,
+    /// The beat last put in place by hand, by deck.
+    placed: [Option<f64>; DECKS],
     last_loop: [Option<(f64, f64)>; DECKS],
     /// For `hold_sync`: the offset to keep, and the states it was measured with.
     lock: [Option<(f64, u64, u64)>; DECKS], held_at: f64, ticked: f64,
@@ -225,7 +245,7 @@ impl Core {
         for (i, m) in mix.iter_mut().enumerate() { m.v = mix_default(i); }
         Self {
             peer, connected: false, ring: 1.0, gate: true, mem_lock: true, auto_loop: 4.0, taps: [(-9.0, 0); DECKS], started: None, fx_state: -1.0, beyond: [None; DECKS], lead: 0.003, decks: Default::default(), tracks: Default::default(), mix,
-            local: Local::default(), seen: Default::default(), front: [0, 1], miss: None, still: HashMap::new(), lock: [None; DECKS], held_at: f64::NEG_INFINITY, ticked: f64::NEG_INFINITY, by_hand: [false; DECKS], hot: HashMap::new(), mem: HashMap::new(), last_loop: [None; DECKS], cache: vec![], lamport: 0, jog: Default::default(),
+            local: Local::default(), seen: Default::default(), front: [0, 1], miss: None, still: HashMap::new(), lock: [None; DECKS], held_at: f64::NEG_INFINITY, ticked: f64::NEG_INFINITY, by_hand: [false; DECKS], hot: HashMap::new(), mem: HashMap::new(), grids: HashMap::new(), placed: [None; DECKS], last_loop: [None; DECKS], cache: vec![], lamport: 0, jog: Default::default(),
             cue_held: [false; DECKS], hot_held: [None; DECKS], loop_in: [None; DECKS], begun: [false; DECKS], pick: HashMap::new(), out: vec![],
         }
     }
@@ -426,6 +446,11 @@ impl Core {
             }
             Input::Loaded(d, t) => {
                 self.remember(t.clone());
+                // The other DJ may still have it from before, with another grid.
+                let g = Regrid { ver: self.next_ver(), peer: self.peer, grid: Slim::of(&t.meta.grid), base: t.meta.base.clone(), fresh: false };
+                if self.connected { self.out.push(Out::Net(Msg::Grid { track: t.id, now: g.clone() })); }
+                self.regrid(t.id, g);
+                self.placed[d] = None;
                 let mut s = DeckState { track: t.id, t: now + self.lead, range: self.decks[d].range, tempo: self.decks[d].tempo, ..Default::default() };
                 (s.synced, s.quantize, s.keylock) = (self.decks[d].synced, self.decks[d].quantize, self.decks[d].keylock);
                 s.cue = t.meta.memory.first().map_or(t.first_sound, |m| m.start);
@@ -454,7 +479,10 @@ impl Core {
                 if s.tempo != self.decks[d].tempo { self.unpick(Action::Tempo(d)); }
                 self.commit(d, s, true, now);
             }
+            Input::Grid(d, track, e) => if d < DECKS && self.decks[d].track == track { self.correct(d, e, now); },
             Input::Arrived(t) => {
+                // Corrected while it was on its way.
+                let t = match self.grids.get(&t.id) { Some(g) => std::sync::Arc::new(t.regrid(&g.grid, g.base.clone())), None => t };
                 self.remember(t.clone());
                 for d in 0..DECKS { if self.decks[d].track == t.id { self.set_track(d, Some(t.clone())); } }
             }
@@ -464,6 +492,8 @@ impl Core {
                 self.connected = true;
                 self.seen = Default::default();
                 self.peer = if host { 1 } else { 2 };
+                // What each of you did alone is older than anything in the session.
+                for g in self.grids.values_mut() { (g.ver, g.peer) = (host as u64, host as u8); }
                 if host {
                     for d in &mut self.decks { d.ver = d.ver.max(1); }
                     for m in &mut self.mix { m.ver = m.ver.max(1); }
@@ -471,6 +501,7 @@ impl Core {
                     let m = Msg::Snapshot { decks: self.decks, mix: self.mix.to_vec() };
                     self.out.push(Out::Net(m));
                     for d in 0..DECKS {
+                        if let Some(g) = self.grids.get(&self.decks[d].track) { self.out.push(Out::Net(Msg::Grid { track: self.decks[d].track, now: Regrid { fresh: false, ..g.clone() } })); }
                         if let Some(m) = self.mem.get(&self.decks[d].track) { self.out.push(Out::Net(Msg::Memory { track: self.decks[d].track, list: m.to_vec() })); }
                         if let Some(h) = self.hot.get(&self.decks[d].track) {
                             self.out.push(Out::Net(Msg::Hot { track: self.decks[d].track, cues: *h }));
@@ -540,9 +571,55 @@ impl Core {
             Msg::Memory { track, list } => {
                 if self.mem.len() < 10_000 && list.len() <= MEMS && list.iter().all(|m| m.start.is_finite() && m.name.len() < 1000 && m.end.map_or(true, |e| e.is_finite() && e > m.start)) { self.mem.insert(track, std::sync::Arc::new(list)); }
             }
+            Msg::Grid { track, now: g } => {
+                self.lamport = self.lamport.max(g.ver);
+                let old = self.grids.get(&track).map_or((0, 0), |o| (o.ver, o.peer));
+                if self.grids.len() < 10_000 && g.grid.is_sane() && g.base.as_ref().map_or(true, |b| b.is_sane()) && (g.ver, g.peer) > old { self.regrid(track, g); }
+            }
             Msg::Hot { track, cues } => {
                 if self.hot.len() < 10_000 && cues.iter().flatten().all(|c| c.start.is_finite() && c.end.map_or(true, |e| e.is_finite() && e > c.start)) { self.hot.insert(track, cues); }
             }
+        }
+    }
+    /// Puts a beat grid in place wherever this track is.
+    fn regrid(&mut self, track: u64, g: Regrid) {
+        // Each deck keeps the sound it has, so that nothing is heard of it.
+        let new = |t: &TrackRef| std::sync::Arc::new(t.regrid(&g.grid, g.base.clone()));
+        for t in &mut self.cache { if t.id == track { *t = new(t); } }
+        for d in 0..DECKS { if let Some(t) = self.tracks[d].as_ref().filter(|t| t.id == track).map(new) { self.set_track(d, Some(t)); } }
+        if let Some(t) = self.cache.iter().find(|t| t.id == track).filter(|_| g.fresh) { self.out.push(Out::Fixed(t.clone())); }
+        // Offsets kept by `hold_sync` were counted on the old grid.
+        self.lock = [None; DECKS];
+        self.grids.insert(track, g);
+    }
+    /// A correction by hand. Nothing the crowd hears jumps because of it: a synced
+    /// deck only goes along while its fader is down, and else when Sync is pressed
+    /// or it jumps to another place.
+    fn correct(&mut self, d: usize, e: Edit, now: f64) {
+        let Some(t) = self.tracks[d].clone() else { return };
+        let here = self.decks[d].pos_at(now);
+        let base = Some(t.meta.base.clone().unwrap_or_else(|| Slim::of(&t.meta.grid)));
+        let (grid, base) = match &e {
+            Edit::Reset => match &t.meta.base { Some(b) => (b.clone(), None), None => return },
+            _ => match t.meta.grid.edited(&e, here, self.placed[d]) { Ok(g) => (g, base), Err(s) => return self.out.push(Out::Notice(s.into())) },
+        };
+        match &e {
+            Edit::Beat | Edit::One => self.placed[d] = Some(here),
+            Edit::Move(x) => if let Some(p) = &mut self.placed[d] { *p += x; },
+            Edit::Half | Edit::Set(_) | Edit::Reset => self.placed[d] = None,
+            _ => {}
+        }
+        let g = Regrid { ver: self.next_ver(), peer: self.peer, grid, base, fresh: true };
+        if self.connected { self.out.push(Out::Net(Msg::Grid { track: t.id, now: g.clone() })); }
+        self.regrid(t.id, g);
+        let m = self.leader();
+        let led = self.decks[m].track == t.id;
+        for x in 0..DECKS {
+            if x == m || !self.decks[x].synced || !(led || self.decks[x].track == t.id) || self.jog[x].touched { continue; }
+            if self.on_air(x) { self.by_hand[x] = true; continue; }
+            let mut s = self.at(x, now);
+            if s.playing { self.by_hand[x] = false; if self.align(x, &mut s) { self.commit(x, s, true, now); } }
+            else if self.match_tempo(x, m, &mut s) { self.commit(x, s, true, now); }
         }
     }
     fn accept_deck(&mut self, d: usize, s: DeckState) {
@@ -885,7 +962,7 @@ impl Core {
                 self.unpick(Action::Tempo(d));
                 self.by_hand[d] = false;
                 if s.synced && d != self.leader() {
-                    if self.grid(d).is_none() { self.out.push(Out::Notice("This track has no beat grid, so it can't sync. Analyse it in rekordbox first.".into())); }
+                    if self.grid(d).is_none() { self.out.push(Out::Notice("This track has no beat grid, so it can't sync. Give it one under GRID on its deck.".into())); }
                     if let Some(o) = self.reference(d) {
                         if self.match_tempo(d, o, &mut s) && s.playing { if let Some(x) = self.phase_shift(d, o, &s) { s.pos += x; } }
                     }
@@ -912,7 +989,7 @@ impl Core {
             }
             Action::BeatLoop(_, n) => {
                 if !down { return; }
-                let Some(g) = self.grid(d) else { return self.out.push(Out::Notice("Beat loops need a beat grid. Analyse the track in rekordbox first.".into())) };
+                let Some(g) = self.grid(d) else { return self.out.push(Out::Notice("Beat loops need a beat grid. Give the track one under GRID on its deck.".into())) };
                 let b0 = g.beat_at(s.pos);
                 let q = (n as f64).min(1.0);
                 let a = if s.quantize { (b0 / q).floor() * q } else { b0 };

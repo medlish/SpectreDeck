@@ -198,7 +198,7 @@ pub fn onsets(audio: &[f32], rate: f64) -> Vec<f64> {
 /// Use rekordbox's own waveform if the track brings one.
 pub fn use_rgb(t: &mut Track) {
     if t.meta.rgb.is_empty() { return; }
-    t.wave = t.meta.rgb.iter().map(|c| crate::anlz::column(*c)).collect();
+    t.wave = Arc::new(t.meta.rgb.iter().map(|c| crate::anlz::column(*c)).collect());
     t.wave_off = t.meta.rgb_off;
 }
 
@@ -206,9 +206,9 @@ pub fn build(bytes: Arc<[u8]>, ext: &str, meta: TrackMeta) -> Result<Track> {
     let id = track_id(&bytes);
     let (audio, rate) = decode(bytes, ext)?;
     let first = audio.iter().position(|x| x.abs() > 0.002).unwrap_or(0) / 2;
-    let mut t = Track { id, wave: waveform(&audio, rate), wave_off: 0.0, onsets: onsets(&audio, rate), rate, first_sound: first as f64 / rate, meta, audio, fine: vec![] };
+    let mut t = Track { id, wave: waveform(&audio, rate).into(), wave_off: 0.0, onsets: onsets(&audio, rate).into(), rate, first_sound: first as f64 / rate, meta, audio: audio.into(), fine: Default::default() };
     use_rgb(&mut t);
-    t.fine = fine(&t.audio, t.rate, &t.wave, t.wave_off);
+    t.fine = fine(&t.audio, t.rate, &t.wave, t.wave_off).into();
     Ok(t)
 }
 

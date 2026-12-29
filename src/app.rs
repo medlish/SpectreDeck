@@ -60,6 +60,8 @@ fn pair(mine: [u8; 3], theirs: [u8; 3]) -> [[u8; 3]; 2] {
 
 fn stroke(w: f32, c: Color32) -> Stroke { Stroke::new(w, c) }
 fn bold(size: f32) -> FontId { FontId::new(size, FontFamily::Name("bold".into())) }
+/// A track's tempo in the list. Your own correction counts first.
+fn tempo(r: &Row) -> f64 { crate::analysis::fixed_bpm(&r.path).unwrap_or(r.bpm) }
 fn text(size: f32) -> FontId { FontId::proportional(size) }
 
 /// Skips assignments a newer version no longer knows, instead of losing all settings.
@@ -138,6 +140,27 @@ impl Settings {
 #[derive(Default, Clone)]
 pub struct Args { pub db: Option<PathBuf>, pub load: [Option<(PathBuf, f64)>; DECKS], pub rows: [Option<usize>; DECKS], pub host_file: Option<PathBuf>, pub join_file: Option<PathBuf>, pub name: Option<String>, pub play: bool, pub settings: bool, pub knobs: bool, pub window: bool, pub example: bool }
 
+/// Tapping along to a track. The first and the last tap tell the tempo, so it gets
+/// more exact with every tap.
+#[derive(Default)]
+struct Tap { first: Option<Instant>, last: Option<Instant>, n: u32 }
+impl Tap {
+    /// A pause this long begins anew, or, after enough taps, ends the tapping.
+    const PAUSE: Duration = Duration::from_millis(1600);
+    fn hit(&mut self, now: Instant) {
+        if self.last.map_or(true, |l| now.duration_since(l) > Self::PAUSE) { *self = Self { first: Some(now), last: Some(now), n: 1 }; } else { self.last = Some(now); self.n += 1; }
+    }
+    /// Beats per minute, as heard.
+    fn bpm(&self) -> Option<f64> { let (a, b) = self.first.zip(self.last)?; (self.n >= 4).then(|| 60.0 * (self.n - 1) as f64 / b.duration_since(a).as_secs_f64().max(1e-3)) }
+    /// The result, once.
+    fn done(&mut self, now: Instant) -> Option<f64> {
+        if self.last.map_or(true, |l| now.duration_since(l) < Self::PAUSE) { return None; }
+        let b = self.bpm().filter(|_| self.n >= 8);
+        *self = Self::default();
+        b
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 enum Column { #[default] List, Title, Artist, Bpm, Key, Time }
 
@@ -150,6 +173,7 @@ pub struct App {
     /// Which library row a loaded track came from, for its artwork.
     row_of: HashMap<u64, String>, loading_row: [Option<(u64, String)>; DECKS],
     overview: [(u64, Vec<[u8; 4]>, Option<TextureHandle>); DECKS],
+    /** The pads show the beat grid's controls instead. */ grid_tab: [bool; DECKS], tap: [Tap; DECKS], /** When corrected beat grids were last written down. */ kept: Instant,
     defaults_in: bool, began: Instant, /** When something to remember last changed. */ unsaved: Option<Instant>,
     /// A surprise playing on a deck, and its pictures.
     egg: [Option<(Egg, Instant)>; DECKS], film: Vec<(Egg, Vec<TextureHandle>)>,
@@ -200,7 +224,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext, args: Args) -> Self {
         style(&cc.egui_ctx);
         let mut set = Settings::load();
-        if let Some(p) = settings_path() { crate::analysis::open(p.with_file_name("analysis.jsonl")); }
+        if let Some(p) = settings_path() { if let Some(f) = p.parent() { crate::analysis::open(f); } }
         if let Some(n) = &args.name { set.name = n.clone(); }
         let node = Node::start(set.audio.clone(), set.controls.clone(), set.turns.clone(), set.rb_midi, true);
         *node.name.lock() = set.name.clone();
@@ -220,7 +244,7 @@ impl App {
         let mut a = Self {
             node, set, files: Files::start(), lib: None, marks: HashMap::new(), lib_error: String::new(), tree: vec![], open_list: None, rows: vec![], search: String::new(), shown: vec![], sel: 0, scroll_to: false,
             in_tree: false, open_folders: HashSet::new(), tree_sel: 0, tree_scroll: false, sort: (Column::List, true), wide: false, thumbs: Thumbs::new(&cc.egui_ctx),
-            row_of: HashMap::new(), loading_row: Default::default(), overview: Default::default(), defaults_in: false, began: Instant::now(), unsaved: None, mute: false, pressed_load: None, egg: [None; DECKS], film: vec![],
+            row_of: HashMap::new(), loading_row: Default::default(), overview: Default::default(), grid_tab: [false; DECKS], tap: Default::default(), kept: Instant::now(), defaults_in: false, began: Instant::now(), unsaved: None, mute: false, pressed_load: None, egg: [None; DECKS], film: vec![],
             code: String::new(), joining: false, notice: None, saved: None, show_settings: args.settings, devices: audio::devices(), drag: None, drops: vec![], stopping: false, closing: false, sure: false, grab: None, learn: 0, tab: 0, scrolled: [(0.0, 300.0); 2], copied: None, zoom: 0.0, shown_decks: [0, 1], told: None, had_cue: [false; DECKS + 1], gaps: (0, Instant::now()), warned: None, example: args.example.then(Instant::now), args,
         };
         (a.zoom, a.wide) = (a.set.zoom, a.set.browser.wide);
@@ -278,6 +302,7 @@ impl App {
             self.unsaved = Some(Instant::now());
         }
         if self.unsaved.map_or(false, |t| t.elapsed() > Duration::from_secs(1)) { self.unsaved = None; self.set.save(); }
+        if self.kept.elapsed() > Duration::from_secs(1) { self.kept = Instant::now(); crate::analysis::save(); }
     }
     fn show_list(&mut self, id: Option<String>) {
         if let Some(l) = &self.lib {
@@ -296,7 +321,7 @@ impl App {
             Column::List => {}
             Column::Title => self.shown.sort_by_cached_key(|i| r[*i].title.to_lowercase()),
             Column::Artist => self.shown.sort_by_cached_key(|i| r[*i].artist.to_lowercase()),
-            Column::Bpm => self.shown.sort_by(|a, b| r[*a].bpm.total_cmp(&r[*b].bpm)),
+            Column::Bpm => self.shown.sort_by_cached_key(|i| (tempo(&r[*i]) * 1000.0) as i64),
             Column::Time => self.shown.sort_by_key(|i| r[*i].length),
             Column::Key => self.shown.sort_by_cached_key(|i| { let k = &r[*i].key; (Tone::read(k, 0).map_or((99, false), |x| (x.n, x.minor)), k.clone()) }),
         }
@@ -950,7 +975,7 @@ fn big_wave(ui: &mut Ui, r: Rect, v: &View, d: usize, now: f64, span: f64) {
 }
 
 impl eframe::App for App {
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.set.save(); self.node.close(); crate::log::note("Closed"); crate::log::flush(); }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.set.save(); crate::analysis::save(); self.node.close(); crate::log::note("Closed"); crate::log::flush(); }
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         while let Ok(e) = self.node.ui.try_recv() {
             match e {
@@ -1249,7 +1274,7 @@ impl App {
                 let c = pos2(r.center().x, ty);
                 match st.sending {
                     Some((id, p)) if id == t.id => { label(ui, c, Align2::CENTER_CENTER, format!("Sending to {}, {:.0}%", st.partner, p * 100.0), text(13.5), them()); }
-                    _ if t.meta.grid.is_empty() => { label(ui, c, Align2::CENTER_CENTER, "No beat grid, so no sync or beat loops", text(13.5), MUTED); }
+                    _ if t.meta.grid.is_empty() => { label(ui, c, Align2::CENTER_CENTER, "No beat grid. Give it one under GRID.", text(13.5), MUTED); }
                     _ => {
                         // Memory cues: previous, next, save, delete.
                         let x = c.x - 88.0;
@@ -1263,6 +1288,11 @@ impl App {
                             x += w + 3.0;
                         }
                     }
+                }
+                if !self.wide {
+                    let on = self.grid_tab[d];
+                    let p = key(ui, Rect::from_min_size(pos2(r.right() - 104.0, ty - 8.0), vec2(38.0, 16.0)), "GRID", 11.5, on.then_some(MEMORY), true).on_hover_text("Correct this track's beat grid and tempo, in place of the pads");
+                    if pressed(ui, &p) { self.grid_tab[d] = !on; }
                 }
             } else if let Some((id, p)) = st.receiving {
                 if id == s.track {
@@ -1340,8 +1370,9 @@ impl App {
             let mut tabs = vec![0, 2, 6, 7];
             if !tabs.contains(&mode) { tabs.push(mode); }
             let pager = if pages > 1 { 62.0 } else { 0.0 };
+            let editing = self.grid_tab[d] && on;
             let tw = (w - pager - (tabs.len() - 1) as f32 * gap) / tabs.len() as f32;
-            if pages > 1 {
+            if pages > 1 && !editing {
                 let r = Rect::from_min_size(pos2(x + w - pager + 4.0, area.top()), vec2(pager - 4.0, th));
                 label(ui, r.center(), Align2::CENTER_CENTER, format!("{}/{pages}", page + 1), text(12.5), MUTED);
                 for (k, side) in [(-1i32, r.left()), (1, r.right() - 17.0)] {
@@ -1354,20 +1385,21 @@ impl App {
             for (i, m) in tabs.iter().enumerate() {
                 let r = Rect::from_min_size(pos2(x + i as f32 * (tw + gap), area.top()), vec2(tw, th));
                 let resp = ui.interact(r, ui.id().with(("mode", i)), Sense::click());
-                let sel = *m == mode;
+                let sel = *m == mode && !editing;
                 if sel || resp.hovered() { ui.painter().rect_filled(r, 2.0, if sel { HOVER } else { RAISED }); }
                 if sel { ui.painter().rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - 2.0), r.max), 0.0, SYNC); }
                 let name = if tw < 72.0 { ["CUE", "FX 1", "JUMP", "SAMP", "KEYB", "FX 2", "LOOP", "KEY"][*m] } else { crate::midi::PAD_NAMES[*m] };
                 let g = short(ui, name, bold(12.0), if sel { INK } else { MUTED }, tw - 2.0);
                 ui.painter().galley(r.center() - g.size() / 2.0 - vec2(0.0, 1.0), g, INK);
                 resp.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, sel, name));
-                if resp.clicked() { let mut s = self.node.midi.lock(); s.modes[d] = *m as u8; s.relight(); }
+                if resp.clicked() { self.grid_tab[d] = false; let mut s = self.node.midi.lock(); s.modes[d] = *m as u8; s.relight(); }
             }
-            for i in 0..8 {
+            if editing { self.grid_keys(ui, Rect::from_min_size(pos2(x, area.top() + th + gap), vec2(w, 2.0 * ph + gap)), d, track, s.tempo); }
+            else { for i in 0..8 {
                 let pr = Rect::from_min_size(pos2(x + (i % 4) as f32 * (pw + gap), area.top() + th + gap + (i / 4) as f32 * (ph + gap)), vec2(pw, ph));
                 if mode == 0 { self.pad(ui, pr, v, d, page * 8 + i, on); } else { self.mode_pad(ui, pr, v, d, i, on, mode, page); }
                 if let Some(partner::Did { what: partner::What::HotCue(n), t, .. }) = did { if mode == 0 && n == page * 8 + i { ping(ui, pr, now - t); } }
-            }
+            } }
             let active = s.looping.map(|(a, b)| track.filter(|t| !t.meta.grid.is_empty()).map_or(0.0, |t| t.meta.grid.beat_at(b) - t.meta.grid.beat_at(a)));
             let y = area.bottom() - 2.0 * lh - gap;
             let w5 = (w - 4.0 * gap) / 5.0;
@@ -1385,6 +1417,66 @@ impl App {
                 if on && pressed(ui, &p) { self.act(a); }
             }
         });
+    }
+
+    /// The beat grid's controls, in place of the pads.
+    fn grid_keys(&mut self, ui: &mut Ui, area: Rect, d: usize, track: Option<&TrackRef>, speed: f64) {
+        let gap = 4.0;
+        let h = (area.height() - 3.0 * gap) / 4.0;
+        let on = track.is_some();
+        let has = track.map_or(false, |t| !t.meta.grid.is_empty());
+        let fixed = track.map_or(false, |t| t.meta.base.is_some());
+        let id = track.map_or(0, |t| t.id);
+        let cell = |row: f32, i: usize, of: usize| { let w = (area.width() - (of - 1) as f32 * gap) / of as f32; Rect::from_min_size(area.min + vec2(i as f32 * (w + gap), row * (h + gap)), vec2(w, h)) };
+        let mut edit = None;
+        let rows: [&[(&str, bool, Edit, &str)]; 4] = [
+            &[("◀◀", has, Edit::Move(-0.010), "Grid 10 ms earlier"), ("◀", has, Edit::Move(-0.001), "Grid 1 ms earlier"), ("▶", has, Edit::Move(0.001), "Grid 1 ms later"), ("▶▶", has, Edit::Move(0.010), "Grid 10 ms later")],
+            &[("BEAT", has, Edit::Beat, "Puts the nearest beat at the playhead. Pause on a kick first."), ("ONE", has, Edit::One, "Makes the beat nearest to the playhead the first of its bar (red line)"), ("+1/2", has, Edit::Half, "Moves the grid by half a beat, if it sits on the off-beat")],
+            &[],
+            &[],
+        ];
+        for (n, row) in rows.iter().enumerate() {
+            for (i, (name, ok, e, tip)) in row.iter().enumerate() {
+                let p = key(ui, cell(n as f32, i, row.len()), name, 12.5, None, *ok).on_hover_text(*tip);
+                if *ok && pressed(ui, &p) { edit = Some(e.clone()); }
+            }
+        }
+        // The tempo itself: drag or type, halve, double.
+        let r = cell(2.0, 0, 2);
+        let now = track.filter(|_| has).map_or(0.0, |t| Slim::of(&t.meta.grid).bpm);
+        let mut bpm = now;
+        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
+            ui.spacing_mut().interact_size = r.size();
+            ui.spacing_mut().button_padding = vec2(2.0, 0.0);
+            ui.style_mut().override_font_id = Some(bold(14.0));
+            ui.add_enabled(on, DragValue::new(&mut bpm).speed(0.01).range(if has { 20.0..=400.0 } else { 0.0..=400.0 }).fixed_decimals(2).update_while_editing(false))
+        }).inner.on_hover_text("The track's own BPM. Click to type it, or drag. The beat you placed last with BEAT or ONE stays where it is.");
+        if (bpm - now).abs() > 1e-4 && bpm >= 20.0 { edit = Some(Edit::Bpm(bpm)); }
+        for (i, name, e, tip) in [(2, "1/2X", Edit::Halve, "Half the BPM"), (3, "2X", Edit::Double, "Twice the BPM")] {
+            let p = key(ui, cell(2.0, i, 4), name, 12.5, None, has).on_hover_text(tip);
+            if has && pressed(ui, &p) { edit = Some(e); }
+        }
+        // Tap, fit, reset.
+        let heard = self.tap[d].bpm();
+        let name = heard.map_or(if self.tap[d].n > 0 { "TAP…".into() } else { "TAP".into() }, |b| format!("{:.0}", b / speed.max(0.01)));
+        let p = key(ui, cell(3.0, 0, 3), &name, 12.5, heard.map(|_| CUE), on).on_hover_text("Tap along to the beat, at least 8 times. Then SpectreDeck looks for the exact tempo and the beats near it.");
+        if on && pressed(ui, &p) { self.tap[d].hit(Instant::now()); }
+        for (i, name, ok, e, tip) in [
+            (1, "FIT", has, Edit::Fit, "Corrects a tempo that is slightly off: put a beat in place with BEAT near the start, pause on a kick much later, and press FIT. The grid is stretched to match both."),
+            (2, "RESET", fixed, Edit::Reset, "Back to the grid the track came with"),
+        ] {
+            let p = key(ui, cell(3.0, i, 3), name, 12.5, None, ok).on_hover_text(tip);
+            if ok && pressed(ui, &p) { edit = Some(e); }
+        }
+        if let (Some(b), Some(t)) = (self.tap[d].done(Instant::now()), track) {
+            // Measuring takes a moment, so it must not hold up the window.
+            let (t, input, near) = (t.clone(), self.node.input.clone(), b / speed.max(0.01));
+            std::thread::spawn(move || {
+                let g = crate::beats::near(&crate::beats::Envelope::of(&t.audio, t.rate), near);
+                let _ = input.send(Input::Grid(d, t.id, g.map_or(Edit::Bpm(near), |g| Edit::Set(Slim::of(&g)))));
+            });
+        }
+        if let Some(e) = edit { let _ = self.node.input.send(Input::Grid(d, id, e)); }
     }
 
     fn art(&self, ui: &Ui, r: Rect, t: Option<&TextureHandle>) {
@@ -1771,7 +1863,8 @@ impl App {
                     }
                     cell(ui, at(3), cy, x[4] - x[3] - 12.0, &row.title, text(15.0), ink);
                     cell(ui, at(4), cy, x[5] - x[4] - 12.0, &row.artist, text(15.0), muted);
-                    if row.bpm > 0.0 { label(ui, pos2(at(5), cy), Align2::LEFT_CENTER, format!("{:.2}", row.bpm), text(15.0), ink); }
+                    let bpm = tempo(&row);
+                    if bpm > 0.0 { label(ui, pos2(at(5), cy), Align2::LEFT_CENTER, format!("{bpm:.2}"), text(15.0), ink); }
                     let name = keys::text(&row.key, self.set.keys, 0);
                     match master_key.zip(Tone::read(&row.key, 0)).map(|(a, b)| a.far(b)).filter(|n| *n <= self.set.key_steps) {
                         Some(n) => {

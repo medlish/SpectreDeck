@@ -6,6 +6,7 @@
 - Windows release from Linux: `tools/release.sh`, which says what it needs. The zip lands in `dist/`.
 - Try the window on Linux: `cargo run -- --window --db <copy of master.db> --rows 1,10 --play`. More switches are in `src/main.rs`. Set `XDG_CONFIG_HOME` to an empty folder to keep your own settings out of it.
 - Beat detection (`src/beats.rs`) was tuned against rekordbox's grids of 95 club tracks: tempo 94 of 95, beats within 15 ms on 81, and the right beat of the bar on 76 of those 81. On at least three of the others our grid follows the kick better. Trying more cues for beat or off-beat (hats, bass, where the file starts) gained one track at most. Raise `VERSION` in `src/analysis.rs` after changing it, so old results are measured again.
+- A corrected beat grid makes a new `Track` that shares the old one's audio (`Track::regrid`). The sound engine and Master Tempo tell by that shared audio that nothing audible changed. The jog displays get the track again once the grid has rested for 0.7 s, as the beat lines are part of the waveform there.
 - The library key is never in the source. It comes from `SPECTREDECK_LIBRARY_KEY` at build time or from the user.
 - rekordbox's library, settings and MIDI lists are only ever read.
 

@@ -205,7 +205,9 @@ impl Job {
             }
         }
         if t.meta.grid.is_empty() { measure(&mut t, p); }
-        t.fine = decode::fine(&t.audio, t.rate, &t.wave, t.wave_off);
+        t.fine = decode::fine(&t.audio, t.rate, &t.wave, t.wave_off).into();
+        // What was corrected by hand counts more than any library.
+        if let Some(g) = crate::analysis::fixed(t.id) { t = t.regrid(&g, Some(Slim::of(&t.meta.grid))); }
         Ok(t)
     }
 }

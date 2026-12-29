@@ -20,7 +20,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// Changes only when versions no longer understand each other (still the app's first name).
-const ALPN: &[u8] = b"b2boss/9";
+const ALPN: &[u8] = b"b2boss/10";
 pub const MAX_FILE: u64 = 500 * 1024 * 1024;
 const MAX_FRAME: usize = 2 * 1024 * 1024;
 
@@ -364,6 +364,7 @@ fn clean(m: &mut TrackMeta) {
     m.grid.beats.retain(|b| { let ok = b.is_finite() && *b > last + 0.01; if ok { last = *b; } ok });
     m.grid.beats.truncate(50_000);
     m.grid = crate::model::Grid::new(std::mem::take(&mut m.grid.beats), m.grid.first.clamp(1, 4));
+    m.base = m.base.take().filter(|b| b.is_sane());
     m.memory.retain(|x| x.start.is_finite() && x.end.map_or(true, |e| e.is_finite() && e > x.start));
     m.memory.truncate(crate::model::MEMS);
     for x in &mut m.memory { x.name = x.name.chars().filter(|c| !c.is_control()).take(200).collect(); }

@@ -7,7 +7,7 @@ impl Two {
     fn pass(&mut self, i: usize) { let m: Vec<Msg> = self.0[i].drain().filter_map(|o| if let Out::Net(m) = o { Some(m) } else { None }).collect(); for m in m { self.0[1 - i].input(Input::Remote(m), self.1); } }
     fn act(&mut self, dj: usize, a: Action, v: f64) { self.0[dj].input(Input::Act(a, v), self.1); self.pass(dj); }
 }
-fn tr(id: u64, g: Grid) -> TrackRef { std::sync::Arc::new(Track { id, meta: TrackMeta { bpm: 128.0, grid: g, ..Default::default() }, rate: 100.0, audio: vec![0.0; 100000], wave: vec![], wave_off: 0.0, onsets: vec![], first_sound: 0.0, fine: vec![] }) }
+fn tr(id: u64, g: Grid) -> TrackRef { std::sync::Arc::new(Track { id, meta: TrackMeta { bpm: 128.0, grid: g, ..Default::default() }, rate: 100.0, audio: vec![0.0; 100000].into(), wave: Default::default(), wave_off: 0.0, onsets: Default::default(), first_sound: 0.0, fine: Default::default() }) }
 fn ms(k: f64, off: f64, wob: f64) -> Grid { let mut t = off; Grid::new((0..1000).map(|i| { t += k * (1.0 + wob * (i as f64 * 0.05).sin()); (t * 1000.0).round() / 1000.0 }).collect(), 1) }
 fn err(c: &Core, now: f64) -> f64 { let b = |d: usize| c.tracks[d].as_ref().unwrap().meta.grid.beat_at(c.decks[d].pos_at(now)); let mut e = (b(1) - b(0)).rem_euclid(1.0); if e > 0.5 { e -= 1.0; } e * 469.0 }
 #[test]

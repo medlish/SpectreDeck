@@ -8,9 +8,9 @@ impl Rng { fn f(&mut self) -> f64 { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 
 fn track(id: u64, bpm: f64) -> TrackRef {
     let mut r = Rng(id * 7919 + 1);
     let mut lp = 0.0f32;
-    let audio = (0..44100 * 240).flat_map(|_| { lp += ((r.f() as f32 - 0.5) - lp) * 0.2; [lp, lp] }).collect();
+    let audio: Vec<f32> = (0..44100 * 240).flat_map(|_| { lp += ((r.f() as f32 - 0.5) - lp) * 0.2; [lp, lp] }).collect();
     let hot = std::array::from_fn(|i| Some(HotCue { start: 20.0 + i as f64 * 15.0, end: None, rgb: [0; 3] }));
-    Arc::new(Track { id, meta: TrackMeta { bpm, grid: Grid::constant(bpm, 0.123, 240.0), hot, ..Default::default() }, rate: 44100.0, audio, wave: vec![], wave_off: 0.0, onsets: vec![], first_sound: 0.0, fine: vec![] })
+    Arc::new(Track { id, meta: TrackMeta { bpm, grid: Grid::constant(bpm, 0.123, 240.0), hot, ..Default::default() }, rate: 44100.0, audio: audio.into(), wave: Default::default(), wave_off: 0.0, onsets: Default::default(), first_sound: 0.0, fine: Default::default() })
 }
 
 struct Dj { core: Core, eng: Engine, clock_err: f64, drift: f64, audio: Vec<f32>, block: usize }
