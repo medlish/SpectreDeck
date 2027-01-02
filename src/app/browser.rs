@@ -223,13 +223,23 @@ impl App {
                 let gone = self.rows.iter().filter(|r| self.files.gone(&r.path) == Some(Gone::Missing)).count();
                 if gone > 0 { ui.label(RichText::new(if gone == 1 { "1 file missing".into() } else { format!("{gone} files missing") }).color(CUE)).on_hover_text("These tracks are marked with ! in the list.\nIs a USB stick or drive not connected? They come back by themselves once the files are there.\nMoved files: use rekordbox's Relocate, then open the playlist again."); }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(TextEdit::singleline(&mut self.search).hint_text("Search title or artist").desired_width(230.0)).changed() {
+                    let mut e = TextEdit::singleline(&mut self.search).id(Id::new("search")).hint_text("Search title or artist (Ctrl F)").desired_width(230.0).show(ui);
+                    if std::mem::take(&mut self.find) {
+                        e.response.request_focus();
+                        // Typing replaces what was there.
+                        e.state.cursor.set_char_range(Some(text::CCursorRange::two(text::CCursor::new(0), text::CCursor::new(self.search.chars().count()))));
+                        e.state.store(ui.ctx(), e.response.id);
+                    }
+                    // Enter and the arrow lead into the list.
+                    if e.response.has_focus() && ui.input(|i| i.key_pressed(Key::ArrowDown)) { e.response.surrender_focus(); }
+                    if e.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) || e.response.changed() { self.in_tree = false; }
+                    if e.response.changed() {
                         self.sel = 0; self.filter();
                         if self.search.trim().eq_ignore_ascii_case("acid") { for d in self.shown_decks { self.surprise(ui.ctx(), d, Egg::Acid); } }
                     }
                     let l = &v.seen.look;
                     let theirs = (!l.title.is_empty()).then(|| if l.artist.is_empty() { l.title.clone() } else { format!("{}, {}", l.title, l.artist) });
-                    for d in [self.shown_decks[1], self.shown_decks[0]] { if ui.add_enabled(!self.shown.is_empty(), Button::new(format!("Load {}", d + 1))).on_hover_text(format!("Load the selected track to deck {}", d + 1)).clicked() { self.load(d); } }
+                    for d in [self.shown_decks[1], self.shown_decks[0]] { if ui.add_enabled(!self.shown.is_empty(), Button::new(format!("Load {}", d + 1))).on_hover_text(format!("Load the selected track to deck {0}. Keys: SHIFT + {0}", d + 1)).clicked() { self.load(d); } }
                     if let Some(n) = self.node.preview.now() {
                         ui.add_space(10.0);
                         if ui.add(Button::new(RichText::new("Stop").color(Color32::BLACK)).fill(INK)).on_hover_text("Stop the preview").clicked() { self.node.preview.stop(); }
@@ -377,7 +387,10 @@ impl App {
                         ui.painter().rect_filled(b, 1.0, if v.decks[d].playing { PLAY } else { MUTED });
                         label(ui, b.center(), Align2::CENTER_CENTER, d + 1, bold(13.0), Color32::BLACK);
                     }
-                    cell(ui, at(3), cy, x[4] - x[3] - 12.0, &row.title, text(15.0), ink);
+                    // Only where another program could show something else.
+                    let sign = self.home.src().filter(|_| !row.is_file()).and_then(|s| Some((parts::edited(&row.path)?, s.name())));
+                    let room = match sign { Some((what, lib)) if x[4] - x[3] > 130.0 => parts::edited_sign(ui, pos2(at(4) - 10.0, cy), what, lib) - at(3) - 8.0, _ => x[4] - x[3] - 12.0 };
+                    cell(ui, at(3), cy, room, &row.title, text(15.0), ink);
                     cell(ui, at(4), cy, x[5] - x[4] - 12.0, &row.artist, text(15.0), muted);
                     let bpm = tempo(&row);
                     if bpm > 0.0 { label(ui, pos2(at(5), cy), Align2::LEFT_CENTER, format!("{bpm:.2}"), text(15.0), ink); }

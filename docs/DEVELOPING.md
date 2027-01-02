@@ -13,6 +13,7 @@ What is planned for later is in [ROADMAP.md](ROADMAP.md).
 - Phrases (`src/phrases.rs`) were tuned against the hot and memory cues of a DJ. On the 81 tracks with at least three cues, the ones used for tuning among them: of 172 drops, 123 were on a cue to the beat, 17 near one and 32 where there was none; of 102 breaks 68, 14 and 20. With our own grids in place of rekordbox's it is about the same. rekordbox's own phrases (PSSI in its `.EXT` files) were there for only half of the tracks, so they are not used.
 - Files of our own: things about a sound or a file are `Book`s (`src/book.rs`): one line of JSON per entry, the last line for an id counts, and bad lines are skipped. The library is one JSON file, because its parts belong together.
 - `Home` (`src/home.rs`) is what the browser asks. It puts our library (`src/own.rs`) and the `Source` of another program side by side. Tracks that both have, by path, are one row, with the other program's data.
+- Trying the Windows program on Linux: Wine needs a clean environment, or it ends with "free(): invalid pointer". `env -i PATH=$PATH HOME=… WINEPREFIX=… xvfb-run wine64 explorer /desktop=x,1600x1000 SpectreDeck.exe --again` shows it on a desktop of its own, where moving, maximizing and restoring the window work.
 - The library key is never in the source. It comes from `SPECTREDECK_LIBRARY_KEY` at build time or from the user.
 - rekordbox's library, settings and MIDI lists are only ever read.
 

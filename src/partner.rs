@@ -11,7 +11,7 @@ pub struct Look { pub title: String, pub artist: String, pub pfl: [bool; DECKS],
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What {
     /// A mixer control and its value.
-    Mix(usize, f32),
+    Unload, Mix(usize, f32),
     Load, Play, Pause, Cue, HotCue(usize), Jump, /** Speed of the platter under their hand. */ Platter(f32), /** Faster or slower by this much. */ Nudge(f32), Tempo(f64),
     Loop(Option<f32>), Sync(bool), Quantize(bool), MasterTempo(bool), Key(i8), CuePoint,
 }
@@ -67,7 +67,7 @@ impl Seen {
         let near = grid.filter(|g| new.quantize && !g.is_empty()).map_or(0.03, |g| 31.0 / g.bpm_at(new.pos));
         let pad = || hot.iter().enumerate().filter_map(|(i, h)| h.map(|h| (i, (h.start - new.pos).abs()))).filter(|x| x.1 < near).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0);
         let off = (new.rate - new.tempo).abs();
-        let what = if new.track != old.track { What::Load }
+        let what = if new.track != old.track { if new.track == 0 { What::Unload } else { What::Load } }
             else if new.playing && !old.playing { match pad() { Some(i) if jumped => What::HotCue(i), _ => What::Play } }
             else if old.playing && !new.playing { if jumped && (new.pos - new.cue).abs() < 0.03 { What::Cue } else { What::Pause } }
             else if new.looping != old.looping { What::Loop(new.looping.map(|(a, b)| grid.map_or(0.0, |g| (g.beat_at(b) - g.beat_at(a)) as f32))) }
@@ -106,6 +106,7 @@ impl Did {
             What::Mix(FX_CH, v) => return match pick(v, 8.0) { d if d < DECKS => format!("Beat FX on deck {}", d + 1), _ => "Beat FX on the master".into() },
             What::Mix(..) => return "Beat FX beats".into(),
             What::Load => "new track".into(),
+            What::Unload => "unloaded".into(),
             What::Play => "play".into(),
             What::Pause => "pause".into(),
             What::Cue => "cue".into(),

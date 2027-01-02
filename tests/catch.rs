@@ -773,3 +773,47 @@ fn a_resting_deck_follows_the_mouse() {
     for c in &t.0 { assert!(!c.decks[0].playing && (c.decks[0].pos - 59.0).abs() < 1e-9); }
     assert!(t.0[0].decks[0].ver > v);
 }
+#[test]
+fn a_deck_is_unloaded_for_both() {
+    let mut t = four();
+    let go = |t: &mut Two, dj: usize| { t.1 += 0.01; let now = t.1; t.0[dj].input(Input::Unload(1), now); t.settle(); };
+    t.act(0, Action::Play(1), 1.0);
+    let id = t.0[0].decks[1].track;
+    go(&mut t, 1);
+    assert!(t.0[0].decks[1].playing && t.0[0].decks[1].track == id, "what plays stays");
+    t.act(0, Action::Play(1), 1.0);
+    let before = t.0[0].decks[1];
+    go(&mut t, 1);
+    for c in &t.0 {
+        let d = c.decks[1];
+        assert!(d.track == 0 && c.tracks[1].is_none() && !d.playing && d.looping.is_none());
+        assert_eq!((d.tempo, d.range, d.synced, d.quantize), (before.tempo, before.range, before.synced, before.quantize));
+    }
+    // Twice does nothing, and the other decks are as they were.
+    go(&mut t, 0);
+    assert!(t.0[1].tracks[0].is_some() && t.0[1].decks[0].track != 0);
+}
+#[test]
+fn going_back_to_the_library_is_heard_by_nobody() {
+    let mut t = four();
+    t.act(0, Action::Play(0), 1.0);
+    t.1 += 5.0;
+    t.act(0, Action::HotCue(0, 3), 1.0);
+    let (id, old) = { let o = t.0[0].tracks[0].clone().unwrap(); (o.id, o) };
+    assert!(t.0[1].hot_of(0)[3].is_some());
+    let mut meta = old.meta.clone();
+    meta.hot[0] = Some(HotCue { start: 2.0, end: None, rgb: [1; 3], spot: None });
+    meta.memory = vec![Mem { start: 4.0, end: None, name: "In".into() }];
+    meta.grid = Grid::constant(64.0, 0.25, 300.0);
+    let was = t.0[0].decks[0];
+    let now = t.1;
+    t.0[0].input(Input::Fresh(std::sync::Arc::new(Track { id, meta, rate: 100.0, audio: vec![0.0; 2].into(), wave: Default::default(), wave_off: 0.0, onsets: Default::default(), first_sound: 0.0, fine: Default::default() })), now);
+    t.settle();
+    for c in &t.0 {
+        assert!(c.hot_of(0)[0].is_some() && c.hot_of(0)[3].is_none() && c.mem_of(0).len() == 1);
+        assert!((c.tracks[0].as_ref().unwrap().meta.grid.bpm_at(10.0) - 64.0).abs() < 1e-6);
+        assert!(c.decks[0].playing && (c.decks[0].pos_at(now) - was.pos_at(now)).abs() < 1e-9 && c.decks[0].rate == was.rate);
+    }
+    // The sound itself is the one that was there.
+    assert!(std::sync::Arc::ptr_eq(&t.0[0].tracks[0].as_ref().unwrap().audio, &old.audio));
+}

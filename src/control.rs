@@ -87,6 +87,10 @@ pub enum Input {
     Grid(usize, u64, Edit),
     /// All hot cues of this deck's track at once, if it is still this one.
     HotCues(usize, u64, [Option<HotCue>; HOTS]),
+    /// This track's cues and grid as they are saved now, wherever it is loaded.
+    Fresh(TrackRef),
+    /// Takes the track off a deck that stands still.
+    Unload(usize),
     /// Instant doubles: the first deck gets the second one's track, at the same place.
     Double(usize, usize),
     /// A track that arrived from the other DJ.
@@ -479,6 +483,35 @@ impl Core {
                 if self.follows(d) { let m = self.leader(); self.match_tempo(d, m, &mut s); }
                 self.commit(d, s, true, now);
             }
+            Input::Fresh(t) => {
+                // The sound on the decks stays; only what is known about it is new.
+                let new = Regrid { ver: self.next_ver(), peer: self.peer, grid: Slim::of(&t.meta.grid), base: t.meta.base.clone(), fresh: true };
+                let with = |o: &TrackRef| { let mut n = o.regrid(&new.grid, new.base.clone()); (n.meta.hot, n.meta.names, n.meta.memory) = (t.meta.hot, t.meta.names.clone(), t.meta.memory.clone()); std::sync::Arc::new(n) };
+                for o in &mut self.cache { if o.id == t.id { *o = with(o); } }
+                let on: Vec<usize> = (0..DECKS).filter(|d| self.tracks[*d].as_ref().map_or(false, |o| o.id == t.id)).collect();
+                if on.is_empty() { return; }
+                for d in &on { let n = self.tracks[*d].as_ref().map(with); self.set_track(*d, n); }
+                self.hot.insert(t.id, t.meta.hot);
+                if self.connected { self.out.push(Out::Net(Msg::Hot { track: t.id, cues: t.meta.hot })); }
+                self.set_mem(t.id, t.meta.memory.clone());
+                self.regrid(t.id, new.clone());
+                if self.connected { self.out.push(Out::Net(Msg::Grid { track: t.id, now: new })); }
+                for d in on { self.placed[d] = None; }
+                self.regridded(t.id, now);
+            }
+            Input::Unload(d) => {
+                if d >= DECKS || self.decks[d].track == 0 { return; }
+                if self.decks[d].playing { return self.out.push(Out::Notice(format!("Deck {} is playing. Stop it before unloading its track.", d + 1))); }
+                // What you set on the deck itself stays for the next track.
+                let old = self.decks[d];
+                let s = DeckState { t: now, range: old.range, tempo: old.tempo, synced: old.synced, quantize: old.quantize, keylock: old.keylock, ..Default::default() };
+                self.set_track(d, None);
+                (self.placed[d], self.last_loop[d], self.loop_in[d], self.hot_held[d]) = (None, None, None, None);
+                (self.by_hand[d], self.begun[d], self.cue_held[d]) = (false, false, false);
+                self.jog[d] = Jog::default();
+                self.commit(d, s, true, now);
+                self.hand_over(now);
+            }
             Input::Double(d, from) => {
                 if d == from || self.decks[d].playing { return; }
                 let Some(t) = self.tracks[from].clone() else { return };
@@ -628,10 +661,13 @@ impl Core {
         let g = Regrid { ver: self.next_ver(), peer: self.peer, grid, base, fresh: true };
         if self.connected { self.out.push(Out::Net(Msg::Grid { track: t.id, now: g.clone() })); }
         self.regrid(t.id, g);
+        self.regridded(t.id, now);
+    }
+    fn regridded(&mut self, track: u64, now: f64) {
         let m = self.leader();
-        let led = self.decks[m].track == t.id;
+        let led = self.decks[m].track == track;
         for x in 0..DECKS {
-            if x == m || !self.decks[x].synced || !(led || self.decks[x].track == t.id) || self.jog[x].touched { continue; }
+            if x == m || !self.decks[x].synced || !(led || self.decks[x].track == track) || self.jog[x].touched { continue; }
             if self.on_air(x) { self.by_hand[x] = true; continue; }
             let mut s = self.at(x, now);
             if s.playing { self.by_hand[x] = false; if self.align(x, &mut s) { self.commit(x, s, true, now); } }

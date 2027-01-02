@@ -10,7 +10,23 @@ pub(super) struct Parts { of: Option<TrackRef>, pub list: Vec<Phrase>, rx: Optio
 pub(super) struct AutoRun { rx: crossbeam_channel::Receiver<Result<Option<cues::Before>, String>>, of: usize, done: usize, failed: Vec<String>, before: CueUndo }
 /// The hot cues as they were: of tracks on decks, and of others.
 #[derive(Default)]
-pub(super) struct CueUndo { decks: Vec<(usize, u64, [Option<HotCue>; HOTS])>, list: Vec<cues::Before> }
+pub(super) struct CueUndo { decks: Vec<(usize, u64, [Option<HotCue>; HOTS])>, list: Vec<cues::Before>, grids: Vec<crate::analysis::Before>, /** Loaded ones, which have to be told. */ loaded: Vec<Row> }
+
+/// What you changed about a track of another library, in words.
+pub(super) fn edited(path: &str) -> Option<&'static str> {
+    match (cues::ours(path), crate::analysis::fixed_bpm(path).is_some()) { (false, false) => None, (true, false) => Some("cues"), (false, true) => Some("beat grid"), _ => Some("cues and beat grid") }
+}
+const EDITED: Color32 = Color32::from_rgb(0xD8, 0xB2, 0x5A);
+/// A small sign for that. Returns its left edge.
+pub(super) fn edited_sign(ui: &Ui, right: Pos2, what: &str, library: &str) -> f32 {
+    let g = ui.painter().layout_no_wrap("EDITED".into(), bold(10.5), EDITED);
+    let r = Rect::from_min_max(right - vec2(g.size().x + 8.0, 7.5), right + vec2(0.0, 7.5));
+    ui.painter().rect_stroke(r, 2.0, stroke(1.0, EDITED.gamma_multiply(0.6)), StrokeKind::Inside);
+    ui.painter().galley(pos2(r.left() + 4.0, r.center().y - g.size().y / 2.0), g, EDITED);
+    if ui.rect_contains_pointer(r) { tip_at(ui, r, format!("You changed the {what} of this track in SpectreDeck. {library} still has its own.\nRight-click the track in the list to go back to them.")); }
+    r.left()
+}
+fn tip_at(ui: &Ui, r: Rect, s: String) { ui.interact(r, ui.id().with(("edited", r.min.x as i32, r.min.y as i32)), Sense::hover()).on_hover_text(s); }
 
 pub(super) fn color(k: Kind) -> Color32 {
     match k { Kind::Intro | Kind::Outro => Color32::from_gray(0x78), Kind::Main => Color32::from_rgb(0x9A, 0x4A, 0x46), Kind::Break => Color32::from_rgb(0x30, 0x7A, 0xFF), Kind::Build => Color32::from_rgb(0xFF, 0xB0, 0x20), Kind::Drop => Color32::from_rgb(0xF0, 0x34, 0x2E) }
@@ -134,9 +150,31 @@ impl App {
         self.say(s);
         if set > 0 { (self.cue_undo, self.undoable) = (Some(a.before), true); }
     }
+    /// Back to what the track's own library says.
+    pub(super) fn revert(&mut self, v: &View, rows: Vec<Row>) {
+        let mut u = CueUndo::default();
+        let n = rows.len();
+        for r in rows {
+            u.list.extend(cues::drop_ours(&r.path));
+            u.grids.extend(crate::analysis::unfix(&r.path));
+            if (0..DECKS).any(|d| v.tracks[d].as_ref().and_then(|t| self.row_of.get(&t.id)) == Some(&r.id)) { u.loaded.push(r); }
+        }
+        self.freshen(u.loaded.clone());
+        self.say(match self.home.src() { Some(s) => format!("{} back to the cues and beat grid of {}.", own::tracks(n), s.name()), None => format!("Forgot the cues and beat grid of {}.", own::tracks(n)) });
+        (self.cue_undo, self.undoable) = (Some(u), true);
+    }
+    /// Reads loaded tracks again beside the window, for their cues and grid as saved now.
+    fn freshen(&self, rows: Vec<Row>) {
+        for j in rows.iter().filter_map(|r| self.home.prepare(r).ok()) {
+            let to = self.node.input.clone();
+            std::thread::spawn(move || if let Ok(t) = j.run() { let _ = to.send(Input::Fresh(t.into())); });
+        }
+    }
     pub(super) fn undo_cues(&mut self, v: CueUndo) {
         for (d, id, hot) in v.decks { let _ = self.node.input.send(Input::HotCues(d, id, hot)); }
         cues::put_back(v.list);
-        self.say("The hot cues are as they were.".into());
+        crate::analysis::put_back(v.grids);
+        self.freshen(v.loaded);
+        self.say("The cues are as they were.".into());
     }
 }

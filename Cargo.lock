@@ -4281,7 +4281,7 @@ dependencies = [
 
 [[package]]
 name = "spectredeck"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4299,6 +4299,7 @@ dependencies = [
  "midir",
  "parking_lot",
  "postcard",
+ "raw-window-handle",
  "rfd",
  "rtrb",
  "rusqlite",

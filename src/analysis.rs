@@ -93,6 +93,18 @@ pub fn fix(id: u64, path: &str, title: &str, grid: Option<Slim>) {
 pub fn fixed(id: u64) -> Option<Slim> { HAND.lock().as_ref()?.book.get(&name(id))?.grid.clone() }
 /// The tempo of a corrected grid, for the track list.
 pub fn fixed_bpm(path: &str) -> Option<f64> { HAND.lock().as_ref()?.bpm.get(&path_key(path)).copied() }
+/// Back to the grid the track came with. Returns the corrected one, for `put_back`.
+pub struct Before(Fixed);
+pub fn unfix(path: &str) -> Option<Before> {
+    let mut h = HAND.lock();
+    let h = h.as_mut()?;
+    let key = path_key(path);
+    if !h.bpm.contains_key(&key) { return None; }
+    let f = h.book.all().find(|f| f.grid.is_some() && path_key(&f.path) == key).cloned()?;
+    h.put(Fixed { grid: None, ..f.clone() });
+    Some(Before(f))
+}
+pub fn put_back(l: Vec<Before>) { if let Some(h) = &mut *HAND.lock() { for b in l { h.put(b.0); } } }
 /// Write down what is new, cues as well. One correction often takes many clicks, so this is
 /// called once a second and at the end.
 pub fn save() { if let Some(h) = &mut *HAND.lock() { h.book.save(); } crate::cues::save(); }

@@ -72,7 +72,9 @@ In a session both of you have the same grid, whoever corrects it, and it is save
 
 The library is one file, `%APPDATA%\SpectreDeck\library.json`, with the version before it as `library.backup.json`.
 
-**Your cues.** Hot cues and memory cues that you set or delete are kept in `%APPDATA%\SpectreDeck\cues.jsonl`. From then on, that track uses these in place of the ones in rekordbox or VirtualDJ. In a session they are saved on the computer of the DJ who changes them. To go back to the ones from your library, right-click the track, choose **Use the library's cues again**, and load it again.
+**Your cues.** Hot cues and memory cues that you set or delete are kept in `%APPDATA%\SpectreDeck\cues.jsonl`. From then on, that track uses these in place of the ones in rekordbox or VirtualDJ. In a session they are saved on the computer of the DJ who changes them.
+
+**The sign EDITED.** A track whose cues or beat grid you changed here has this sign in the list and on the deck, because rekordbox or VirtualDJ still shows its own. To go back to those, right-click the track and choose **Back to the cues and grid of rekordbox**. That works for several tracks at once, also while they are loaded, and can be undone. Tracks that are only in your SpectreDeck library have no sign, as there is no other version of them.
 
 **Phrases.** SpectreDeck finds the parts of a track and marks them along the bottom of the waveforms: blue is a break, orange a build-up, red a drop, grey the intro and the outro. Dark red means that the track is loud from its very start. The big waveform also counts the beats to the next part, for example *DROP in 32*. This needs a correct beat grid, and follows when you correct it. It goes by the bass: a drop is where the bass comes back. In music without that, take the marks as a hint. You can switch them off under Preferences, View.
 
@@ -141,7 +143,27 @@ If it stays on the relay, try these in order:
 
 **Recording.** Press **REC** at the top. The recording begins once a track has played for 10 seconds, and it includes those seconds, so a quick sound check won't start it. Click again to stop, or let it stop by itself after 30 seconds of silence; the silence at the end is cut off. You'll find the FLAC file in the folder **SpectreDeck** in your **Music** folder; **Preferences, Recording** has the settings.
 
-**Mouse and keyboard.** Drag a track from the list onto a waveform or a deck to load it there. SHIFT with the left or right arrow key loads the selected track on the left or right deck. Hold the large waveform and drag it to move the track, like a platter.
+**Mouse.** Drag a track from the list onto a waveform or a deck to load it there. Hold the large waveform and drag it to move the track, like a platter. To unload a track, stop the deck, point at its artwork and click the eject sign.
+
+**Keyboard.** You find this list under **Preferences, Keyboard** as well.
+
+| Key | What it does |
+| --- | --- |
+| 1, 2, 3, 4 | Play or pause this deck |
+| SHIFT + 1, 2, 3, 4 | Load the selected track on this deck |
+| SHIFT + left or right arrow | Load it on the left or the right deck |
+| Enter | Load it on a deck that is free, or open the playlist |
+| Space | Large browser on or off |
+| Ctrl F | Search. Enter or the down arrow leads into the list |
+| Ctrl A | Select all tracks |
+| F2 | Rename your playlist |
+| Delete | Take tracks out of your playlist |
+| Ctrl Z | Undo in your library, and automatic hot cues |
+| Ctrl with +, − or 0 | Size of everything |
+
+The number keys only work while you are not typing, for example in the search.
+
+**Window.** SpectreDeck opens where you closed it, in the same size, and maximized if it was.
 
 **Preview.** Click into a track's small waveform in the browser to listen from that point. It plays only in your own headphones; your partner and the master hear nothing. The button at its left plays from the start or stops. You can also put it on your controller: **Preferences, Controller, Assign a control**.
 

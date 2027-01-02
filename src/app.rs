@@ -24,9 +24,11 @@ use std::sync::atomic::AtomicU32;
 use std::time::{Duration, Instant};
 
 mod browser;
+mod hotkeys;
 mod parts;
 mod shelf;
-use parts::{AutoRun, CueUndo, Parts};
+mod window;
+use parts::{edited, AutoRun, CueUndo, Parts};
 use shelf::{Branch, Drag, Import, Kind, Rename, Rules};
 
 /// The app's name, and the one it had up to 0.8 (its settings are taken over).
@@ -114,10 +116,10 @@ pub struct Browser { list: Option<String>, track: String, folders: Vec<String>, 
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Settings { pub name: String, /** Your colour in a session. */ pub color: [u8; 3], pub audio: AudioCfg, pub library: String, /** Key of rekordbox's library, for builds without one. */ pub library_key: String, #[serde(deserialize_with = "known")] pub controls: Vec<Bind>, /** Measured wheel steps per turn, per controller. */ #[serde(deserialize_with = "or_default")] pub turns: HashMap<String, f64>, /** Only in files from before 0.8. */ #[serde(skip_serializing)] quant: Option<[bool; DECKS]>, #[serde(skip_serializing)] keylock: Option<[bool; DECKS]>, /** As you left it last time. */ #[serde(deserialize_with = "or_default")] pub booth: Booth, #[serde(deserialize_with = "or_default")] pub pads: Pads, #[serde(deserialize_with = "or_default")] pub browser: Browser, pub zoom: f32, /** Show the parts of a track in its waveforms. */ pub phrases: bool, /** Places for automatic hot cues. */ #[serde(deserialize_with = "or_default")] pub auto: crate::autocue::Places, /** Of the decks and the mixer, in points. */ pub deck_height: f32, /** Browser columns: preview (0 = automatic), title's share, BPM, key, time. */ #[serde(deserialize_with = "or_default")] pub cols: Cols, /** Ask the router to open a port. */ /** Use the MIDI assignments you changed in rekordbox. */ pub rb_midi: bool, /** Recordings: folder (empty = the usual one), and whether to wait for music. */ pub rec_dir: String, pub rec_wait: bool, /** Seconds of silence that end a recording (0 = never). */ pub rec_stop: u32, pub upnp: bool, /** Listen to an XDJ or CDJ over HID, and the deck it plays. */ pub player_hid: bool, #[serde(deserialize_with = "or_default")] pub player_decks: HashMap<String, usize>, pub jog_waves: bool, /** Draw them the way rekordbox does. */ pub jog_rb: bool, /** Found out by the test: what the display takes for each tempo range. */  /** Hot cues on a paused deck play only while held. */ pub gate: bool, /** Memory cues can't be called while playing. */ pub mem_lock: bool, /** Beats of the 4 BEAT button. */ pub loop_beats: f32, /** How keys are written. */ #[serde(deserialize_with = "or_default")] pub keys: Style, /** Tracks up to this many steps on the wheel from the master are marked; -1 marks none. */ pub key_steps: i32, /** One tempo per track, whatever its library says. */ pub steady: bool, /** Longer tracks (minutes) are not measured; 0 = no limit. */ pub measure_max: u32, /** Size of the whole interface; it never gets larger than the window allows. */ pub ui_zoom: f32, /** Height of the big waveforms, against the usual one. */ pub wave_size: f32, /** Width of the playlists. */ pub tree_width: f32, /** The small waveform stands on its bottom line. */ pub half_wave: bool, pub fx_bar: bool, pub eggs: bool, /** Show the other DJ what you browse and listen to. */ pub share: bool, pub four_decks: bool, pub mixer: bool, pub ring: f64 }
+pub struct Settings { pub name: String, /** Your colour in a session. */ pub color: [u8; 3], pub audio: AudioCfg, pub library: String, /** Key of rekordbox's library, for builds without one. */ pub library_key: String, #[serde(deserialize_with = "known")] pub controls: Vec<Bind>, /** Measured wheel steps per turn, per controller. */ #[serde(deserialize_with = "or_default")] pub turns: HashMap<String, f64>, /** Only in files from before 0.8. */ #[serde(skip_serializing)] quant: Option<[bool; DECKS]>, #[serde(skip_serializing)] keylock: Option<[bool; DECKS]>, /** As you left it last time. */ #[serde(deserialize_with = "or_default")] pub booth: Booth, #[serde(deserialize_with = "or_default")] pub pads: Pads, #[serde(deserialize_with = "or_default")] pub browser: Browser, pub zoom: f32, /** Of the program's window. */ #[serde(deserialize_with = "or_default")] pub window: Option<window::Place>, /** Show the parts of a track in its waveforms. */ pub phrases: bool, /** Places for automatic hot cues. */ #[serde(deserialize_with = "or_default")] pub auto: crate::autocue::Places, /** Of the decks and the mixer, in points. */ pub deck_height: f32, /** Browser columns: preview (0 = automatic), title's share, BPM, key, time. */ #[serde(deserialize_with = "or_default")] pub cols: Cols, /** Ask the router to open a port. */ /** Use the MIDI assignments you changed in rekordbox. */ pub rb_midi: bool, /** Recordings: folder (empty = the usual one), and whether to wait for music. */ pub rec_dir: String, pub rec_wait: bool, /** Seconds of silence that end a recording (0 = never). */ pub rec_stop: u32, pub upnp: bool, /** Listen to an XDJ or CDJ over HID, and the deck it plays. */ pub player_hid: bool, #[serde(deserialize_with = "or_default")] pub player_decks: HashMap<String, usize>, pub jog_waves: bool, /** Draw them the way rekordbox does. */ pub jog_rb: bool, /** Found out by the test: what the display takes for each tempo range. */  /** Hot cues on a paused deck play only while held. */ pub gate: bool, /** Memory cues can't be called while playing. */ pub mem_lock: bool, /** Beats of the 4 BEAT button. */ pub loop_beats: f32, /** How keys are written. */ #[serde(deserialize_with = "or_default")] pub keys: Style, /** Tracks up to this many steps on the wheel from the master are marked; -1 marks none. */ pub key_steps: i32, /** One tempo per track, whatever its library says. */ pub steady: bool, /** Longer tracks (minutes) are not measured; 0 = no limit. */ pub measure_max: u32, /** Size of the whole interface; it never gets larger than the window allows. */ pub ui_zoom: f32, /** Height of the big waveforms, against the usual one. */ pub wave_size: f32, /** Width of the playlists. */ pub tree_width: f32, /** The small waveform stands on its bottom line. */ pub half_wave: bool, pub fx_bar: bool, pub eggs: bool, /** Show the other DJ what you browse and listen to. */ pub share: bool, pub four_decks: bool, pub mixer: bool, pub ring: f64 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { name: std::env::var("USERNAME").unwrap_or_else(|_| "DJ".into()), color: PALETTE[0], audio: AudioCfg::default(), turns: HashMap::new(), library: String::new(), library_key: String::new(), controls: vec![], quant: None, keylock: None, booth: Booth::default(), pads: Pads::default(), browser: Browser::default(), zoom: 9.0, phrases: true, auto: Default::default(), deck_height: DECK, cols: Cols::default(), rb_midi: true, rec_dir: String::new(), rec_wait: true, rec_stop: 30, upnp: true, player_hid: false, player_decks: HashMap::new(), jog_waves: true, jog_rb: true,  gate: true, mem_lock: true, loop_beats: 4.0, keys: Style::Library, key_steps: 1, steady: true, measure_max: 30, ui_zoom: 1.0, wave_size: 1.0, tree_width: 240.0, half_wave: true, fx_bar: true, eggs: true, share: true, four_decks: false, mixer: true, ring: 1.0 }
+        Self { name: std::env::var("USERNAME").unwrap_or_else(|_| "DJ".into()), color: PALETTE[0], audio: AudioCfg::default(), turns: HashMap::new(), library: String::new(), library_key: String::new(), controls: vec![], quant: None, keylock: None, booth: Booth::default(), pads: Pads::default(), browser: Browser::default(), zoom: 9.0, window: None, phrases: true, auto: Default::default(), deck_height: DECK, cols: Cols::default(), rb_midi: true, rec_dir: String::new(), rec_wait: true, rec_stop: 30, upnp: true, player_hid: false, player_decks: HashMap::new(), jog_waves: true, jog_rb: true,  gate: true, mem_lock: true, loop_beats: 4.0, keys: Style::Library, key_steps: 1, steady: true, measure_max: 30, ui_zoom: 1.0, wave_size: 1.0, tree_width: 240.0, half_wave: true, fx_bar: true, eggs: true, share: true, four_decks: false, mixer: true, ring: 1.0 }
     }
 }
 /// The least room that all controls need, in points.
@@ -196,6 +198,7 @@ pub struct App {
     /// A surprise playing on a deck, and its pictures.
     egg: [Option<(Egg, Instant)>; DECKS], film: Vec<(Egg, Vec<TextureHandle>)>,
     code: String, joining: bool, notice: Option<(String, Instant)>, /** The recording the notice is about. */ saved: Option<PathBuf>, /** There was no sound a moment ago. */ mute: bool, /** The last press of a LOAD button. */ pressed_load: Option<(usize, Instant)>, show_settings: bool, devices: Vec<(String, String)>, /** The track being dragged out of the list, and where it can go. */ drag: Option<Drag>, drops: Vec<(Rect, usize)>, /** Asked to end the recording. */ stopping: bool, /** Asked to close while something plays. */ closing: bool, sure: bool, /** The deck whose waveform the mouse holds. */ grab: Option<usize>, learn: usize, tab: usize, /** Scroll position and height of the tree and the track list. */ scrolled: [(f32, f32); 2], copied: Option<Instant>, zoom: f32,
+    win: window::Win, /** Ctrl F: the search gets the keyboard. */ find: bool,
     /// Parts of the tracks on the decks, and automatic hot cues at work.
     parts: [Parts; DECKS], auto: Option<AutoRun>, cue_undo: Option<CueUndo>,
     /// Which deck the left and right panel show, as with the controller's deck buttons.
@@ -242,6 +245,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext, args: Args) -> Self {
         style(&cc.egui_ctx);
         let mut set = Settings::load();
+        let win = window::Win::new(cc, set.window.filter(|_| !args.window));
         let mut home = Home::default();
         if let Some(p) = settings_path() { if let Some(f) = p.parent() { crate::analysis::open(f); home.own = crate::own::Own::open(f); } }
         if let Some(n) = &args.name { set.name = n.clone(); }
@@ -263,7 +267,7 @@ impl App {
         node.screens.want.store(set.jog_waves, std::sync::atomic::Ordering::Relaxed);
         node.screens.rekordbox.store(set.jog_rb, std::sync::atomic::Ordering::Relaxed);
         let mut a = Self {
-            node, set, files: Files::start(), home, picked: HashSet::new(), anchor: 0, rename: None, rules: None, undoable: false, import: None, parts: Default::default(), auto: None, cue_undo: None, tree_at: vec![], rows_at: vec![], lib_at: Rect::NOTHING, lib_error: String::new(), tree: vec![], open_list: None, rows: vec![], search: String::new(), shown: vec![], sel: 0, scroll_to: false,
+            node, set, files: Files::start(), home, picked: HashSet::new(), anchor: 0, rename: None, rules: None, undoable: false, import: None, win, find: false, parts: Default::default(), auto: None, cue_undo: None, tree_at: vec![], rows_at: vec![], lib_at: Rect::NOTHING, lib_error: String::new(), tree: vec![], open_list: None, rows: vec![], search: String::new(), shown: vec![], sel: 0, scroll_to: false,
             in_tree: false, open_folders: HashSet::new(), tree_sel: 0, tree_scroll: false, sort: (Column::List, true), wide: false, thumbs: Thumbs::new(&cc.egui_ctx),
             row_of: HashMap::new(), loading_row: Default::default(), overview: Default::default(), grid_tab: [false; DECKS], zoomed: 1.0, zooming: None, aim: [None; DECKS], tap: Default::default(), kept: Instant::now(), defaults_in: false, began: Instant::now(), unsaved: None, mute: false, pressed_load: None, egg: [None; DECKS], film: vec![],
             code: String::new(), joining: false, notice: None, saved: None, show_settings: args.settings, devices: audio::devices(), drag: None, drops: vec![], stopping: false, closing: false, sure: false, grab: None, learn: 0, tab: 0, scrolled: [(0.0, 300.0); 2], copied: None, zoom: 0.0, shown_decks: [0, 1], told: None, had_cue: [false; DECKS + 1], gaps: (0, Instant::now()), warned: None, example: args.example.then(Instant::now), args,
@@ -303,7 +307,7 @@ impl App {
             self.unsaved = Some(Instant::now());
         }
         if self.unsaved.map_or(false, |t| t.elapsed() > Duration::from_secs(1)) { self.unsaved = None; self.set.save(); }
-        if self.kept.elapsed() > Duration::from_secs(1) { self.kept = Instant::now(); crate::analysis::save(); self.home.own.save(); }
+        if self.kept.elapsed() > Duration::from_secs(1) { let before = self.set.window; self.kept = Instant::now(); crate::analysis::save(); self.home.own.save(); self.keep_window(); if self.set.window != before { self.unsaved = Some(Instant::now()); } }
     }
     fn surprise(&mut self, ctx: &Context, d: usize, e: Egg) {
         if !self.set.eggs { return; }
@@ -314,6 +318,7 @@ impl App {
         self.egg[d] = Some((e, Instant::now()));
         self.node.screens.eggs.lock().push((d, e));
     }
+    fn keep_window(&mut self) { if let Some(p) = self.win.place().filter(|_| !self.args.window) { self.set.window = Some(p); } }
     fn say(&mut self, s: String) { self.notice = Some((s, Instant::now())); self.saved = None; self.undoable = false; }
     fn act(&self, a: Action) { let _ = self.node.input.send(Input::Act(a, 1.0)); }
     fn send(&self, a: Action, v: f64) { let _ = self.node.input.send(Input::Act(a, v)); }
@@ -761,15 +766,28 @@ fn catch_sign(ctx: &Context, m: &Miss, ago: f64, mid: Pos2) {
     p.rect_filled(Rect::from_center_size(pos2(own, y), vec2(9.0, 22.0)), 2.0, c.gamma_multiply(a));
 }
 fn short_text(s: &str, n: usize) -> String { if s.chars().count() <= n { s.into() } else { s.chars().take(n - 1).chain(['…']).collect() } }
+/// A path as Explorer wants it. rekordbox writes `E:/Music/…`, and given a `/`
+/// Explorer shows some other folder without a word.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn explorer_path(p: &std::path::Path) -> String { p.to_string_lossy().replace('/', "\\") }
 fn show_folder(d: &std::path::Path) {
-    let _ = std::process::Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" }).arg(d).spawn();
-}
-/// Opens the file manager with this file selected.
-fn show_file(p: &std::path::Path) {
     #[cfg(windows)]
-    { use std::os::windows::process::CommandExt; let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", p.display())).spawn(); }
+    let _ = std::process::Command::new("explorer").arg(explorer_path(d)).spawn();
     #[cfg(not(windows))]
-    if let Some(d) = p.parent() { let _ = std::process::Command::new("xdg-open").arg(d).spawn(); }
+    let _ = std::process::Command::new("xdg-open").arg(d).spawn();
+}
+/// Opens the file manager with this file selected, or only its folder if the file
+/// is gone. False if that is gone as well.
+fn show_file(p: &std::path::Path) -> bool {
+    let Some(d) = p.parent().filter(|d| d.is_dir()) else { return false };
+    #[cfg(windows)]
+    if p.exists() {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", explorer_path(p))).spawn();
+        return true;
+    }
+    show_folder(d);
+    true
 }
 fn rec_time(s: f64) -> String { let s = s as u64; if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) } }
 /// A mixer value as DJs read it.
@@ -898,8 +916,9 @@ fn big_wave(ui: &mut Ui, r: Rect, v: &View, d: usize, now: f64, span: f64, parts
 }
 
 impl eframe::App for App {
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.set.save(); crate::analysis::save(); self.home.own.save(); self.node.close(); crate::log::note("Closed"); crate::log::flush(); }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.keep_window(); self.set.save(); crate::analysis::save(); self.home.own.save(); self.node.close(); crate::log::note("Closed"); crate::log::flush(); }
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.win.start(ctx, self.args.window);
         self.fit_zoom(ctx);
         while let Ok(e) = self.node.ui.try_recv() {
             match e {
@@ -946,6 +965,7 @@ impl eframe::App for App {
         }
         self.dropped(ctx, &v);
         self.take_import();
+        self.hotkeys(ctx, &v);
         if ctx.memory(|m| m.focused().is_none()) {
             self.list_keys(ctx);
             let k = ctx.input(|i| i.key_pressed(Key::ArrowDown) as i32 - i.key_pressed(Key::ArrowUp) as i32);
@@ -1180,6 +1200,17 @@ impl App {
             let art = Rect::from_min_size(pos2(num.right() + 4.0, r.top()), Vec2::splat(hh));
             let tex = self.overview[d].2.clone().filter(|_| on);
             self.art(ui, art, tex.as_ref());
+            if s.track != 0 {
+                let e = ui.interact(art, ui.id().with("unload"), if s.playing { Sense::hover() } else { Sense::click() });
+                if e.hovered() && !s.playing {
+                    let (p, c) = (ui.painter(), art.center());
+                    p.rect_filled(art, 0.0, Color32::from_black_alpha(175));
+                    p.add(Shape::convex_polygon(vec![c + vec2(-9.0, 2.0), c + vec2(0.0, -9.0), c + vec2(9.0, 2.0)], INK, Stroke::NONE));
+                    p.rect_filled(Rect::from_min_size(c + vec2(-9.0, 5.0), vec2(18.0, 3.5)), 0.0, INK);
+                }
+                if e.clicked() { let _ = self.node.input.send(Input::Unload(d)); }
+                e.on_hover_text(if s.playing { "Stop the deck to unload its track" } else { "Unload this track" });
+            }
             let bpm = v.bpm[d].map_or("–".into(), |b| format!("{b:.2}"));
             let b = label(ui, r.right_top() + vec2(0.0, -4.0), Align2::RIGHT_TOP, bpm, bold(28.0), if on { INK } else { Color32::from_gray(0x5A) });
             // Below the key and the tempo as they are now: how the track is by itself.
@@ -1200,7 +1231,10 @@ impl App {
             let tx = art.right() + 8.0;
             let title = track.map_or(if v.loading[d] { "Loading…" } else if s.track != 0 { "Waiting for the track" } else { "No track loaded" }.to_string(), |t| t.meta.title.clone());
             cell(ui, tx, r.top() + 10.0, end - tx, &title, bold(17.0), if on { INK } else { MUTED });
-            cell(ui, tx, r.top() + 31.0, end - tx, track.map_or("", |t| &t.meta.artist), text(14.0), MUTED);
+            // The same sign as in the list, if the track came from there.
+            let sign = track.and_then(|t| self.row_of.get(&t.id)).filter(|id| !id.starts_with("file:")).and_then(|id| self.home.all().iter().find(|r| r.id == *id)).and_then(|r| Some((parts::edited(&r.path)?, self.home.src()?.name())));
+            let low = match sign { Some((what, lib)) if end - tx > 130.0 => parts::edited_sign(ui, pos2(end, r.top() + 31.0), what, lib) - 6.0, _ => end };
+            cell(ui, tx, r.top() + 31.0, low - tx, track.map_or("", |t| &t.meta.artist), text(14.0), MUTED);
 
             // Whole track: click or drag to jump.
             let o = Rect::from_min_size(pos2(r.left(), r.top() + hh + 5.0), vec2(r.width(), if self.wide { 46.0 } else { (46.0 + (whole.height() - DECK) * 0.17).clamp(32.0, 62.0) }));
@@ -1307,6 +1341,7 @@ impl App {
             let c = round(ui, pos2(cx, area.bottom() - rad), rad, "Play", PLAY, on && (s.playing || blink), on);
             ping(ui, c.rect, hit(|w| matches!(w, partner::What::Play | partner::What::Pause)));
             if on && pressed(ui, &c) { self.act(Action::Play(d)); }
+            c.on_hover_text(format!("Play or pause. Key: {}", d + 1));
             let mut x = cx + rad + 12.0;
             if area.width() >= 520.0 {
                 let q = (h / 2.0).min(74.0 + ((whole.height() - DECK) * 0.4).min((area.width() - 520.0) * 0.4).clamp(0.0, 46.0));
@@ -1667,7 +1702,7 @@ impl App {
             }
             if ui.add(Button::selectable(self.set.mixer, "Mixer")).clicked() { self.set.mixer = !self.set.mixer; self.set.save(); }
             if ui.add(Button::selectable(self.set.fx_bar, "FX")).on_hover_text("Show the effects").clicked() { self.set.fx_bar = !self.set.fx_bar; self.set.save(); }
-            if ui.add(Button::selectable(self.wide, "Large browser")).on_hover_text("Also with VIEW on the controller").clicked() { self.wide = !self.wide; }
+            if ui.add(Button::selectable(self.wide, "Large browser")).on_hover_text("Space, or VIEW on the controller").clicked() { self.wide = !self.wide; }
             ui.add_space(8.0);
             self.rec_button(ui);
             ui.add_space(14.0);
@@ -1758,12 +1793,13 @@ impl App {
                 ui.vertical(|ui| {
                     ui.set_width(118.0);
                     ui.set_min_height(330.0);
-                    for (i, n) in [(0, "Audio"), (1, "Controller"), (2, "Deck"), (6, "Analysis"), (3, "View"), (4, "General"), (5, "Recording")] {
+                    for (i, n) in [(0, "Audio"), (1, "Controller"), (2, "Deck"), (6, "Analysis"), (3, "View"), (4, "General"), (5, "Recording"), (7, "Keyboard")] {
                         if ui.add_sized([118.0, 27.0], Button::selectable(self.tab == i, n)).clicked() { self.tab = i; }
                     }
                 });
                 ui.separator();
                 Grid2::new(("prefs", self.tab)).num_columns(2).min_col_width(110.0).spacing([16.0, 11.0]).show(ui, |ui| match self.tab {
+                    7 => for (k, what) in hotkeys::KEYS { ui.label(RichText::new(k).font(bold(14.5))); ui.label(what); ui.end_row(); },
                     0 => {
                 ui.label("Sound device");
                 let mut a = self.set.audio.clone();
@@ -2044,7 +2080,7 @@ impl App {
                     let e = ui.add(TextEdit::singleline(&mut self.set.rec_dir).hint_text(usual).desired_width(330.0));
                     if e.lost_focus() { save = true; }
                     #[cfg(windows)]
-                    if ui.button("Open folder").clicked() { let d = self.rec_dir(); let _ = std::fs::create_dir_all(&d); let _ = std::process::Command::new("explorer").arg(d).spawn(); }
+                    if ui.button("Open folder").clicked() { let d = self.rec_dir(); let _ = std::fs::create_dir_all(&d); show_folder(&d); }
                 });
                 ui.end_row();
                 ui.label("Format");
@@ -2156,7 +2192,7 @@ pub fn run(args: Args) -> eframe::Result {
     crate::log::note(format!("{NAME} {VERSION}, {} {}, {} processors", std::env::consts::OS, std::env::consts::ARCH, std::thread::available_parallelism().map_or(0, |n| n.get())));
     #[cfg(windows)]
     crate::log::note(crate::asio::windows());
-    let vp = ViewportBuilder::default().with_title(format!("{NAME} {VERSION}")).with_inner_size([1360.0, 860.0]).with_min_inner_size(ROOM).with_maximized(!args.window)
+    let vp = ViewportBuilder::default().with_title(format!("{NAME} {VERSION}")).with_inner_size([1360.0, 860.0]).with_min_inner_size(ROOM).with_maximized(!args.window && !cfg!(windows))
         .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default());
     // The screen waits for vsync; sound and controls run on their own threads.
     eframe::run_native(NAME, eframe::NativeOptions { viewport: vp, ..Default::default() }, Box::new(|cc| Ok(Box::new(App::new(cc, args)))))
@@ -2165,6 +2201,11 @@ pub fn run(args: Args) -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explorer_gets_backslashes() {
+        assert_eq!(explorer_path(std::path::Path::new("E:/Musik/house/A - B.mp3")), r"E:\Musik\house\A - B.mp3");
+        assert_eq!(explorer_path(std::path::Path::new(r"D:\Sets/x.flac")), r"D:\Sets\x.flac");
+    }
     #[test]
     fn settings_survive_updates_and_damage() {
         // A file from 0.7: its quantize and Master Tempo settings carry over.

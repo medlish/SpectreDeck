@@ -52,14 +52,16 @@ pub fn before(t: &Track, path: &str) -> Before {
     Before(old.unwrap_or(Kept { id: name(t.id), path: path.into(), title: t.meta.title.clone(), cues: None }))
 }
 pub fn put_back(l: Vec<Before>) { if let Some(s) = &mut *STORE.lock() { for b in l { s.put(b.0); } } }
-/// Back to the cues of the library. True if there was something of ours.
-pub fn drop_ours(path: &str) -> bool {
+/// Back to the cues of the library. Returns what was there, if it was something of ours.
+pub fn drop_ours(path: &str) -> Option<Before> {
     let mut s = STORE.lock();
-    let Some(s) = &mut *s else { return false };
-    let Some(k) = s.at.get(&path_key(path)).and_then(|id| s.book.get(id)).filter(|k| k.cues.is_some()).cloned() else { return false };
-    s.put(Kept { cues: None, ..k });
-    true
+    let s = s.as_mut()?;
+    let k = s.book.get(s.at.get(&path_key(path))?).filter(|k| k.cues.is_some()).cloned()?;
+    s.put(Kept { cues: None, ..k.clone() });
+    Some(Before(k))
 }
+/// True if the cues of this track are ours.
+pub fn ours(path: &str) -> bool { STORE.lock().as_ref().and_then(|s| s.book.get(s.at.get(&path_key(path))?)).map_or(false, |k| k.cues.is_some()) }
 /// Puts your cues into a track that is being loaded.
 pub fn apply(id: u64, m: &mut TrackMeta) {
     let Some((hot, memory)) = STORE.lock().as_ref().and_then(|s| s.book.get(&name(id))?.cues.clone()) else { return };

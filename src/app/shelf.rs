@@ -267,7 +267,7 @@ impl App {
         if l.len() > 1 { ui.label(RichText::new(own::tracks(l.len())).color(MUTED)); }
         else {
             let decks: Vec<usize> = if self.set.four_decks { (0..DECKS).collect() } else { self.shown_decks.to_vec() };
-            for d in decks { if ui.add_enabled(!v.decks[d].playing, Button::new(format!("Load on deck {}", d + 1))).clicked() { self.load(d); } }
+            for d in decks { if ui.add_enabled(!v.decks[d].playing, Button::new(format!("Load on deck {}", d + 1)).shortcut_text(format!("SHIFT {}", d + 1))).clicked() { self.load(d); } }
         }
         ui.separator();
         ui.menu_button("Add to playlist", |ui| {
@@ -281,10 +281,16 @@ impl App {
         containers::menu::SubMenuButton::new("Auto hot cues").config(containers::menu::MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside)).ui(ui, |ui| go = self.auto_choices(ui));
         if let Some(replace) = go { let rows = self.rows_of(&l); self.auto_rows(v, rows, replace); ui.close(); }
         ui.separator();
-        if crate::cues::marks(&row.path).is_some() && ui.button("Use the library's cues again").on_hover_text("Forgets the cues you set in SpectreDeck for these tracks. Counts when you load a track again.").clicked() {
-            for r in self.rows_of(&l) { crate::cues::drop_ours(&r.path); }
+        let changed: Vec<Row> = self.rows_of(&l).into_iter().filter(|r| edited(&r.path).is_some()).collect();
+        if !changed.is_empty() {
+            let other = self.home.src().map(|s| s.name()).filter(|_| changed.iter().any(|r| !r.is_file()));
+            let (name, tip) = match other {
+                Some(n) => (format!("Back to the cues and grid of {n}"), format!("Forgets what you changed in SpectreDeck, for {}. Can be undone.", own::tracks(changed.len()))),
+                None => ("Forget cues and beat grid".into(), format!("What you set by hand, for {}. Can be undone.", own::tracks(changed.len()))),
+            };
+            if ui.button(name).on_hover_text(tip).clicked() { self.revert(v, changed); }
         }
-        if ui.button("Show in folder").clicked() { show_file(std::path::Path::new(&row.path)); }
+        if ui.button("Show in folder").clicked() { if !show_file(std::path::Path::new(&row.path)) { self.say(format!("The folder of this track was not found: {}", row.path)); } }
         let mine: Vec<String> = self.rows_of(&l).into_iter().filter(|r| r.is_file() && self.home.own.song(&r.path).map_or(false, |s| s.mine)).map(|r| r.path).collect();
         if !mine.is_empty() && ui.button("Remove from the collection").on_hover_text("The files stay where they are").clicked() {
             self.home.own.forget(&mine);
