@@ -81,7 +81,7 @@ The library is one file, `%APPDATA%\SpectreDeck\library.json`, with the version 
 - **Fill free pads** leaves your own hot cues alone and skips places that have one.
 - **Replace all hot cues** starts afresh.
 
-At most 8 are set. If there are more places, the drops after the longest breaks come first. **Undo** in the message at the top (or Ctrl Z) takes it back, also for many tracks at once. Compared with the hot cues a DJ had set by hand, the standard places hit about half of them to the beat, so look them over before you rely on them. Nothing is written to rekordbox or VirtualDJ.
+At most 8 are set. If there are more places, the drops after the longest breaks come first. **Undo** in the message at the bottom (or Ctrl Z) takes it back, also for many tracks at once. Compared with the hot cues a DJ had set by hand, the standard places hit about half of them to the beat, so look them over before you rely on them. Nothing is written to rekordbox or VirtualDJ.
 
 **Reading the waveform.** Bass is red, the middle green and the hi-hats blue, as in rekordbox's RGB view. A kick is pure red, and everything at once is pink to white.
 

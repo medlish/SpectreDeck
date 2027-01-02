@@ -966,14 +966,19 @@ impl eframe::App for App {
         if let Some((s, t)) = self.notice.clone() {
             let saved = self.saved.clone();
             if t.elapsed() > Duration::from_secs(if saved.is_some() { 30 } else { 10 }) { self.notice = None; }
-            TopBottomPanel::top("notice").frame(Frame::new().fill(if saved.is_some() { Color32::from_rgb(0x14, 0x4A, 0x26) } else { Color32::from_rgb(0x5C, 0x36, 0x08) }).inner_margin(Margin::symmetric(10, 3))).show_separator_line(false).show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(s);
+            // It floats over the browser. Nothing may move under the hands of a DJ.
+            let edge = if saved.is_some() { Color32::from_rgb(0x2E, 0xA0, 0x54) } else { Color32::from_rgb(0xFF, 0x98, 0x1A) };
+            Area::new(Id::new("notice")).order(Order::Foreground).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -14.0)).show(ctx, |ui| {
+                Frame::new().fill(Color32::from_gray(0x26)).stroke(stroke(1.0, edge)).corner_radius(5.0).inner_margin(Margin::symmetric(12, 8)).shadow(ui.style().visuals.popup_shadow).show(ui, |ui| ui.horizontal(|ui| {
+                    // Long ones wrap, with room left for the buttons.
+                    let g = ui.painter().layout(s, text(14.5), INK, (ctx.content_rect().width() - 300.0).clamp(160.0, 620.0));
+                    ui.add(Label::new(g).selectable(false));
+                    ui.add_space(6.0);
                     if let Some(p) = &saved { if ui.button("Open folder").clicked() { show_file(p); } }
                     if self.undoable && ui.button("Undo").on_hover_text("Ctrl Z").clicked() { self.undo(); }
                     if self.auto.is_some() && ui.button("Stop").on_hover_text("Tracks that are done keep their new hot cues").clicked() { self.end_auto(); }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Close").clicked() { self.notice = None; });
-                });
+                    if ui.button("Close").clicked() { self.notice = None; }
+                }));
             });
         }
         CentralPanel::default().frame(Frame::new().fill(BG)).show(ctx, |ui| {
